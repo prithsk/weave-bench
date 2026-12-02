@@ -1,0 +1,51 @@
+--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -2,7 +2,7 @@
+ 
+ from __future__ import annotations
+ 
+-from math import log
++import re
+ 
+ from humanize.i18n import _gettext as _
+ 
+@@ -96,7 +96,37 @@
+     if abs_bytes < base:
+         return f"{int(bytes_)}B" if gnu else _("%d Bytes") % int(bytes_)
+ 
+-    exp = int(min(log(abs_bytes, base), len(suffix)))
++    # Pick the largest unit not exceeding the value. Integer powers are compared
++    # exactly, avoiding floating-point error from log() at unit boundaries.
++    exp = 1
++    while exp < len(suffix) and abs_bytes >= base ** (exp + 1):
++        exp += 1
++
++    formatted = format % (bytes_ / (base**exp))
++
++    # Rounding can push the displayed number up to a full unit (e.g. 999999 bytes
++    # -> "1000.0 kB"); show it as one of the next unit instead ("1.0 MB").
++    if exp < len(suffix) and _displayed_magnitude(formatted) >= base:
++        exp += 1
++        formatted = format % (bytes_ / (base**exp))
++
+     space = "" if gnu else " "
+-    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
++    ret: str = formatted + space + _(suffix[exp - 1])
+     return ret
++
++
++_NUMBER_RE = re.compile(r"\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?")
++
++
++def _displayed_magnitude(formatted: str) -> float:
++    """Return the absolute value of the number shown in a formatted string.
++
++    Returns 0.0 if no number can be found, so no unit promotion happens.
++    """
++    match = _NUMBER_RE.search(formatted)
++    if match is None:
++        return 0.0
++    try:
++        return float(match.group())
++    except ValueError:
++        return 0.0

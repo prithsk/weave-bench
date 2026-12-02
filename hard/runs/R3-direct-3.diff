@@ -1,0 +1,40 @@
+--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -359,11 +359,16 @@
+ 
+     whole_number = int(number)
+     frac = Fraction(number - whole_number).limit_denominator(1000)
++    if abs(frac) >= 1:
++        # The fractional part rounded up to a whole unit (e.g. 2.9999999 gives
++        # 1/1, or -2.9999999 gives -1/1); carry it into the whole part.
++        whole_number += int(frac)
++        frac -= int(frac)
+     numerator = frac.numerator
+     denominator = frac.denominator
+-    if whole_number and not numerator and denominator == 1:
++    if not numerator:
+         # this means that an integer was passed in
+-        # (or variants of that integer like 1.0000)
++        # (or variants of that integer like 1.0000, or values that round to it)
+         return f"{whole_number:.0f}"
+ 
+     if not whole_number:
+--- a/tests/test_number.py
++++ b/tests/test_number.py
+@@ -187,6 +187,16 @@
+         (-1.3, "-1 3/10"),
+         (-2.5, "-2 1/2"),
+         (-0.5, "-1/2"),
++        (0, "0"),
++        (0.0, "0"),
++        (-0.0, "0"),
++        ("0", "0"),
++        (2.9999999, "3"),
++        (-2.9999999, "-3"),
++        (0.9999999, "1"),
++        (-0.9999999, "-1"),
++        (1e-7, "0"),
++        (-1e-7, "0"),
+     ],
+ )
+ def test_fractional(test_input: float | str, expected: str) -> None:

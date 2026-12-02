@@ -1,0 +1,124 @@
+--- a/src/humanize/time.py
++++ b/src/humanize/time.py
+@@ -61,9 +61,11 @@
+     Returns:
+         datetime.timedelta: Absolute timedelta.
+     """
++    # Negate directly rather than round-tripping through a datetime: anchoring
++    # the delta to "now" overflows the datetime range (years 1-9999) for large
++    # deltas, while negating a timedelta never overflows (-timedelta.min fits).
+     if delta.days < 0:
+-        now = _now()
+-        return now - (now + delta)
++        return -delta
+     return delta
+ 
+ 
+@@ -82,16 +84,36 @@
+         date = value
+         delta = now - value
+     elif isinstance(value, dt.timedelta):
+-        date = now - value
+         delta = value
++        date = _shift_clamped(now, delta, subtract=True)
+     else:
+         try:
+             value = value if precise else round(value)
+             delta = dt.timedelta(seconds=value)
+-            date = now - delta
+         except (ValueError, TypeError):
+             return None, value
++        date = _shift_clamped(now, delta, subtract=True)
+     return date, _abs_timedelta(delta)
++
++
++def _shift_clamped(
++    when: dt.datetime, delta: dt.timedelta, *, subtract: bool = False
++) -> dt.datetime:
++    """Return `when + delta` (or `when - delta`), clamped to the datetime range.
++
++    A delta can reach further than the datetime range allows (e.g. thousands of
++    years from now). The exact date then cannot be represented, but its direction
++    relative to `when` is still known, so the nearest representable extreme is
++    returned instead of raising `OverflowError`.
++    """
++    import datetime as dt
++
++    try:
++        return when - delta if subtract else when + delta
++    except OverflowError:
++        forward = (delta < dt.timedelta(0)) if subtract else (delta > dt.timedelta(0))
++        extreme = dt.datetime.max if forward else dt.datetime.min
++        return extreme.replace(tzinfo=when.tzinfo)
+ 
+ 
+ def naturaldelta(
+@@ -321,7 +343,18 @@
+     import datetime as dt
+ 
+     if isinstance(value, dt.datetime) and value.tzinfo is not None:
+-        value = dt.datetime.fromtimestamp(value.timestamp())  # noqa: DTZ006
++        try:
++            value = dt.datetime.fromtimestamp(value.timestamp())  # noqa: DTZ006
++        except (OverflowError, OSError, ValueError):
++            # The timestamp is outside what the platform's localtime() supports, or
++            # the local time falls outside years 1-9999. Shift by the difference
++            # between the current local UTC offset and the value's own offset,
++            # clamping to the datetime range.
++            local_offset = _now().astimezone().utcoffset() or dt.timedelta(0)
++            value_offset = value.utcoffset() or dt.timedelta(0)
++            value = _shift_clamped(
++                value.replace(tzinfo=None), local_offset - value_offset
++            )
+     return value
+ 
+ 
+--- a/tests/test_time.py
++++ b/tests/test_time.py
+@@ -851,6 +851,46 @@
+         humanize.naturaldelta(1, minimum_unit="years")
+ 
+ 
++@freeze_time(FROZEN_DATE)
++@pytest.mark.parametrize(
++    "test_input, expected",
++    [
++        (dt.datetime(9999, 12, 31), "7,995 years from now"),
++        (dt.datetime.max, "7,995 years from now"),
++        (dt.datetime(1, 1, 1), "2,010 years ago"),
++        (dt.datetime(9999, 12, 31, 23, tzinfo=dt.UTC), "7,995 years from now"),
++        (dt.datetime(1, 1, 1, tzinfo=dt.UTC), "2,010 years ago"),
++        (dt.timedelta(days=-800_000), "2,192 years from now"),
++        (dt.timedelta(days=800_000), "2,192 years ago"),
++        (dt.timedelta.max, "2,739,726 years ago"),
++        (dt.timedelta.min, "2,739,726 years from now"),
++        (5_000 * 365 * ONE_DAY, "5,000 years ago"),
++    ],
++)
++def test_naturaltime_beyond_datetime_range(
++    test_input: dt.datetime | dt.timedelta | float, expected: str
++) -> None:
++    """Values whose date falls outside years 1-9999 don't raise OverflowError."""
++    assert humanize.naturaltime(test_input) == expected
++
++
++@pytest.mark.parametrize(
++    "test_input, expected",
++    [
++        (dt.timedelta(days=-800_000), "2,191 years, 9 months and 10 days"),
++        (dt.timedelta(days=800_000), "2,191 years, 9 months and 10 days"),
++        (dt.timedelta.min, "2,739,726 years and 9 days"),
++        (dt.timedelta.max, "2,739,726 years and 10 days"),
++        (-5_000 * 365 * ONE_DAY, "5,000 years"),
++    ],
++)
++def test_precisedelta_beyond_datetime_range(
++    test_input: dt.timedelta | float, expected: str
++) -> None:
++    """Deltas too large to anchor to the current date don't raise OverflowError."""
++    assert humanize.precisedelta(test_input) == expected
++
++
+ def test_time_unit() -> None:
+     years, minutes = time.Unit["YEARS"], time.Unit["MINUTES"]
+     assert minutes < years

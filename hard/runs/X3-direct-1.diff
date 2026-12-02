@@ -1,0 +1,145 @@
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,13 +1,137 @@
+ from datetime import datetime, timezone
++from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
++
++_TEXT_FIELDS = ("id", "ts", "desc", "category")
++
++
++def _records(text):
++    """Split CSV text into records (lists of field strings).
++
++    Handles quoted fields (with commas, doubled quotes and line breaks inside),
++    strips whitespace around unquoted values and around quoted ones, accepts
++    \\n, \\r\\n and \\r line endings, and skips blank lines.
++    """
++    records = []
++    fields = []
++    i, n = 0, len(text)
++    line_has_content = False
++
++    while i <= n:
++        # Skip leading whitespace (not line breaks) before a field.
++        while i < n and text[i] in " \t":
++            i += 1
++
++        if i < n and text[i] == '"':
++            # Quoted field.
++            i += 1
++            buf = []
++            while True:
++                if i >= n:
++                    raise ValueError("unterminated quoted field")
++                c = text[i]
++                if c == '"':
++                    if i + 1 < n and text[i + 1] == '"':
++                        buf.append('"')
++                        i += 2
++                        continue
++                    i += 1
++                    break
++                if c == "\r":
++                    buf.append("\n")
++                    i += 2 if i + 1 < n and text[i + 1] == "\n" else 1
++                    continue
++                buf.append(c)
++                i += 1
++            value = "".join(buf)
++            line_has_content = True
++            # Allow only whitespace between the closing quote and the delimiter.
++            while i < n and text[i] in " \t":
++                i += 1
++            if i < n and text[i] not in ",\r\n":
++                raise ValueError("unexpected character after closing quote")
++        else:
++            start = i
++            while i < n and text[i] not in ",\r\n":
++                i += 1
++            value = text[start:i].strip()
++            if value or (i < n and text[i] == ","):
++                line_has_content = True
++
++        fields.append(value)
++
++        if i < n and text[i] == ",":
++            i += 1
++            continue
++
++        # End of record: line break or end of text.
++        if line_has_content:
++            records.append(fields)
++        fields = []
++        line_has_content = False
++        if i >= n:
++            break
++        i += 2 if text[i] == "\r" and i + 1 < n and text[i + 1] == "\n" else 1
++
++    return records
++
++
++def _dollars_to_cents(value):
++    """Convert a dollar string such as "12.34" or "-0.5" to int cents exactly.
++
++    Digits past the second decimal place are rounded half to even.
++    """
++    try:
++        d = Decimal(value)
++    except InvalidOperation:
++        raise ValueError(f"invalid amount: {value!r}") from None
++    if not d.is_finite():
++        raise ValueError(f"invalid amount: {value!r}")
++    return int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
+-    lines = [l for l in text.strip().splitlines() if l.strip()]
++    """Parse CSV rows of transactions. The first non-blank record is a header.
++
++    Header names may appear in any order and case, with surrounding spaces;
++    unknown columns are ignored. Required columns: id, ts, desc, category, and
++    either amount_cents (integer cents) or amount (dollars, e.g. 12.34).
++
++    Returns a list of dicts with keys id, ts, desc, category (str) and
++    amount_cents (int).
++    """
++    if isinstance(text, bytes):
++        text = text.decode("utf-8-sig")
++    if text.startswith("﻿"):
++        text = text[1:]
++
++    records = _records(text)
++    if not records:
++        return []
++
++    header = [h.strip().lower() for h in records[0]]
++    index = {}
++    for pos, name in enumerate(header):
++        index.setdefault(name, pos)
++
++    if "amount_cents" in index:
++        amount_col, convert = index["amount_cents"], int
++    elif "amount" in index:
++        amount_col, convert = index["amount"], _dollars_to_cents
++    else:
++        raise ValueError("CSV header needs an amount_cents or amount column")
++    missing = [f for f in _TEXT_FIELDS if f not in index]
++    if missing:
++        raise ValueError(f"CSV header is missing columns: {', '.join(missing)}")
++
++    needed = max([amount_col] + [index[f] for f in _TEXT_FIELDS])
+     rows = []
+-    for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++    for rec in records[1:]:
++        if len(rec) <= needed:
++            raise ValueError(f"row has too few fields: {rec!r}")
++        row = {f: rec[index[f]] for f in _TEXT_FIELDS}
++        row["amount_cents"] = convert(rec[amount_col].strip())
++        rows.append({"id": row["id"], "ts": row["ts"], "desc": row["desc"],
++                     "amount_cents": row["amount_cents"], "category": row["category"]})
+     return rows
+ 
+ 

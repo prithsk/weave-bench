@@ -1,0 +1,17 @@
+--- a/src/humanize/time.py
++++ b/src/humanize/time.py
+@@ -63,7 +63,13 @@
+     """
+     if delta.days < 0:
+         now = _now()
+-        return now - (now + delta)
++        try:
++            return now - (now + delta)
++        except OverflowError:
++            # `now + delta` overflowed (e.g. a far-future datetime or a very
++            # large negative timedelta), but the magnitude of `delta` itself is
++            # still representable, so return it directly.
++            return -delta
+     return delta
+ 
+ 

@@ -1,0 +1,136 @@
+--- a/budgetkit/budget.py
++++ b/budgetkit/budget.py
+@@ -1,4 +1,7 @@
++from datetime import date, datetime
++
+ from .config import DEFAULTS
++from .util import calc_tot
+ 
+ 
+ def apply_rate(cents, rate):
+@@ -14,3 +17,56 @@
+ def remaining(budget_cents, spent_cents):
+     """Budget left over. Negative when the category is overspent."""
+     return budget_cents - spent_cents
++
++
++def parse_month(month):
++    """Parse a "YYYY-MM" string into a (year, month) pair."""
++    year, mon = month.split("-")
++    return int(year), int(mon)
++
++
++def month_of(ts):
++    """The "YYYY-MM" month of the local date written in an ISO timestamp."""
++    return datetime.fromisoformat(ts).strftime("%Y-%m")
++
++
++def previous_month(month):
++    """The "YYYY-MM" string of the month just before `month`."""
++    year, mon = parse_month(month)
++    if mon == 1:
++        return f"{year - 1}-12"
++    return f"{year}-{mon - 1:02d}"
++
++
++def spent_in_month(rows, month):
++    """Total spending per category in `month`, keyed by category."""
++    out = {}
++    for r in rows:
++        if month_of(r["ts"]) == month:
++            out[r["category"]] = out.get(r["category"], 0) + r["amount_cents"]
++    return out
++
++
++def budget_report(rows, budgets, month):
++    """Report per-category spending and budget for `month`.
++
++    Each category in `budgets` gets a dict with the amount spent in the month,
++    the monthly limit plus one month of rollover, what is left of it and how far
++    spending went past it. Rollover is the previous month's unspent budget (never
++    negative, and only that one month), so spending over budget earns nothing extra.
++    """
++    spent = spent_in_month(rows, month)
++    prev = previous_month(month)
++    prev_spent = spent_in_month(rows, prev)
++    report = {}
++    for cat, monthly_limit in budgets.items():
++        cat_spent = spent.get(cat, 0)
++        rollover = max(monthly_limit - prev_spent.get(cat, 0), 0)
++        limit = monthly_limit + rollover
++        report[cat] = {
++            "spent": cat_spent,
++            "limit": limit,
++            "remaining": max(limit - cat_spent, 0),
++            "over": max(cat_spent - limit, 0),
++        }
++    return report
+--- a/budgetkit/cli.py
++++ b/budgetkit/cli.py
+@@ -1,16 +1,63 @@
+ import sys
+ from .parse import parse_csv
+ from .report import by_category
+-from .budget import remaining
++from .budget import remaining, budget_report, spent_in_month
+ from .money import format_cents
+ from .util import calc_tot
+ 
+ 
++def _parse_args(argv):
++    """Split argv into the input file and an optional --month value."""
++    path = None
++    month = None
++    i = 0
++    while i < len(argv):
++        arg = argv[i]
++        if arg == "--month":
++            month = argv[i + 1]
++            i += 2
++            continue
++        if arg.startswith("--month="):
++            month = arg.split("=", 1)[1]
++            i += 1
++            continue
++        if path is None:
++            path = arg
++        i += 1
++    return path, month
++
++
++def _month_lines(rows, budgets, month):
++    """One line per budgeted category, alphabetical, then the month's total."""
++    report = budget_report(rows, budgets, month)
++    lines = []
++    for cat in sorted(report):
++        entry = report[cat]
++        line = f"{cat}: spent {format_cents(entry['spent'])} of {format_cents(entry['limit'])}, "
++        if entry["over"]:
++            line += f"over by {format_cents(entry['over'])}"
++        else:
++            line += f"remaining {format_cents(entry['remaining'])}"
++        lines.append(line)
++    total = sum(spent_in_month(rows, month).values())
++    lines.append(f"TOTAL spent {format_cents(total)}")
++    return lines
++
++
+ def main(argv, out=sys.stdout, budgets=None):
+-    """budgetkit FILE: print spending per category, remaining budget and the total."""
+-    text = open(argv[0]).read()
++    """budgetkit FILE: print spending per category, remaining budget and the total.
++
++    With --month YYYY-MM, print each budgeted category's spending against its
++    limit for that month, then the total spent that month.
++    """
++    path, month = _parse_args(argv)
++    text = open(path).read()
+     rows = parse_csv(text)
+     budgets = budgets or {}
++    if month is not None:
++        for line in _month_lines(rows, budgets, month):
++            print(line, file=out)
++        return 0
+     for cat, spent in sorted(by_category(rows).items()):
+         line = f"{cat}: {format_cents(spent)}"
+         if cat in budgets:

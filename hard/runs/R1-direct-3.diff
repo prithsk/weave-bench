@@ -1,0 +1,61 @@
+--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -282,8 +282,14 @@
+     chopped = value / power
+     rounded_value = float(format % chopped)
+ 
+-    if not largest_ordinal and rounded_value * power == powers[ordinal + 1]:
+-        # After rounding, we end up just at the next power
++    if (
++        not largest_ordinal
++        and powers[ordinal + 1] // power == 1000
++        and rounded_value >= 1000
++    ):
++        # After rounding, we end up just at the next power. Compare against the
++        # unit ratio rather than multiplying back out, since `rounded_value * power`
++        # loses precision in float arithmetic for the larger units.
+         ordinal += 1
+         rounded_value = 1.0
+ 
+--- a/tests/test_number.py
++++ b/tests/test_number.py
+@@ -146,6 +146,39 @@
+ )
+ def test_intword(test_args: list[str], expected: str) -> None:
+     assert humanize.intword(*test_args) == expected
++
++
++_CARRY_UNITS = [
++    (6, "million"),
++    (9, "billion"),
++    (12, "trillion"),
++    (15, "quadrillion"),
++    (18, "quintillion"),
++    (21, "sextillion"),
++    (24, "septillion"),
++    (27, "octillion"),
++    (30, "nonillion"),
++    (33, "decillion"),
++]
++
++
++@pytest.mark.parametrize("exponent, unit", _CARRY_UNITS)
++def test_intword_rounding_carries_to_next_unit(exponent: int, unit: str) -> None:
++    # Default format: just below the next unit rounds up and carries over
++    assert humanize.intword(10**exponent - 1) == f"1.0 {unit}"
++    assert humanize.intword(-(10**exponent - 1)) == f"-1.0 {unit}"
++    # Custom format: the halfway point rounds up and carries over
++    halfway = 10**exponent - 10 ** (exponent - 3) // 2
++    assert humanize.intword(halfway, "%.0f") == f"1 {unit}"
++    # ...but anything below the halfway point stays in the smaller unit
++    below = 10**exponent - 6 * 10 ** (exponent - 4)  # 999.4 of the smaller unit
++    assert humanize.intword(below, "%.0f").startswith("999 ")
++
++
++def test_intword_decillion_does_not_carry_to_googol() -> None:
++    # googol is not 1000 decillion, so there is nothing to carry into
++    assert humanize.intword(10**36 - 1) == "1000.0 decillion"
++    assert humanize.intword(10**100 - 1).endswith(" decillion")
+ 
+ 
+ @pytest.mark.parametrize(

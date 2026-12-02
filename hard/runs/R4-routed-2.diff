@@ -1,0 +1,69 @@
+--- a/_probe.py
++++ b/_probe.py
+@@ -0,0 +1,35 @@
++import datetime as dt
++
++now = dt.datetime.now()
++value = dt.datetime(9999, 12, 31)
++delta = now - value
++print("now:", now)
++print("value:", value)
++print("delta:", delta)
++print("delta repr:", repr(delta))
++print("delta.days:", delta.days, "seconds:", delta.seconds, "micros:", delta.microseconds)
++print("abs(delta):", repr(abs(delta)))
++print("-delta:", repr(-delta))
++
++# Is now + delta really out of range? Check with .replace-stripped now
++try:
++    r = now + delta
++    print("now+delta:", r)
++except Exception as e:
++    print("now+delta RAISED:", type(e).__name__, e)
++    # try the exact identity: does value itself equal now + delta?
++    # check intermediate: now.date() + delta.days
++    try:
++        print("now.date()+days:", now.date() + dt.timedelta(days=delta.days))
++    except Exception as e2:
++        print("now.date()+days RAISED:", e2)
++
++# integer microsecond math
++epoch = dt.datetime.min
++def to_us(d):
++    return int((d - epoch) // dt.timedelta(microseconds=1))
++print("value us from min:", to_us(value))
++print("now us from min:", to_us(now))
++print("delta us:", int(delta // dt.timedelta(microseconds=1)))
++print("now_us + delta_us:", to_us(now) + int(delta // dt.timedelta(microseconds=1)))
++print("max us from min:", to_us(dt.datetime.max))--- a/_repro.py
++++ b/_repro.py
+@@ -0,0 +1,29 @@
++import datetime as dt
++import sys
++import traceback
++
++sys.path.insert(0, "src")
++import humanize
++
++cases = [
++    ("naturaltime(dt 9999)", lambda: humanize.naturaltime(dt.datetime(9999, 12, 31))),
++    ("naturaltime(dt min)", lambda: humanize.naturaltime(dt.datetime.min)),
++    ("naturaltime(td -800k)", lambda: humanize.naturaltime(dt.timedelta(days=-800_000))),
++    ("naturaltime(td +800k)", lambda: humanize.naturaltime(dt.timedelta(days=800_000))),
++    ("naturaltime(num 6.9e10)", lambda: humanize.naturaltime(800_000 * 86400)),
++    ("precisedelta(td -800k)", lambda: humanize.precisedelta(dt.timedelta(days=-800_000))),
++    ("precisedelta(td +800k)", lambda: humanize.precisedelta(dt.timedelta(days=800_000))),
++    ("precisedelta(num 6.9e10)", lambda: humanize.precisedelta(800_000 * 86400)),
++    ("naturaldelta(td -800k)", lambda: humanize.naturaldelta(dt.timedelta(days=-800_000))),
++    ("naturaldate(dt 9999)", lambda: humanize.naturaldate(dt.date(9999, 12, 31))),
++    ("naturaldate(dt min)", lambda: humanize.naturaldate(dt.date.min)),
++    ("naturaltime(1e30)", lambda: humanize.naturaltime(1e30)),
++    ("naturaldelta(1e30)", lambda: humanize.naturaldelta(1e30)),
++    ("_abs_timedelta max neg", lambda: __import__("humanize.time", fromlist=["x"])._abs_timedelta(dt.timedelta(days=-999_999_999))),
++]
++
++for label, fn in cases:
++    try:
++        print(f"{label:28} -> {fn()}")
++    except Exception as e:
++        print(f"{label:28} -> RAISED {type(e).__name__}: {e}")

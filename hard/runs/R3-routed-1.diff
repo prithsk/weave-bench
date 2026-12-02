@@ -1,0 +1,29 @@
+--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -359,14 +359,23 @@
+ 
+     whole_number = int(number)
+     frac = Fraction(number - whole_number).limit_denominator(1000)
++    if frac.denominator == 1:
++        # The remainder rounded to a whole number: 2.9999999 has a
++        # remainder of 1/1 and 3.0000001 a remainder of 0/1. Carry it
++        # into the whole part so the result reads as a plain integer
++        # ("3") instead of "2 1/1" (or "3 0/1").
++        whole_number += frac.numerator
++        frac = Fraction(0, 1)
++
+     numerator = frac.numerator
+     denominator = frac.denominator
+-    if whole_number and not numerator and denominator == 1:
+-        # this means that an integer was passed in
+-        # (or variants of that integer like 1.0000)
++
++    if not numerator:
++        # A whole number, including zero.
+         return f"{whole_number:.0f}"
+ 
+     if not whole_number:
++        # Magnitude below one: a pure (possibly negative) fraction.
+         return f"{numerator:.0f}/{denominator:.0f}"
+ 
+     # int() truncates toward zero, so for a negative number both

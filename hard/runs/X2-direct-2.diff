@@ -1,0 +1,62 @@
+--- a/budgetkit/recur.py
++++ b/budgetkit/recur.py
+@@ -0,0 +1,59 @@
++"""Expand monthly subscriptions into one row per month."""
++import calendar
++from datetime import datetime, timezone
++
++SUFFIX = " (monthly)"
++
++
++def _parse_month(text):
++    """Parse "YYYY-MM" into (year, month)."""
++    year, month = text.split("-")
++    year, month = int(year), int(month)
++    if not 1 <= month <= 12:
++        raise ValueError(f"bad month: {text!r}")
++    return year, month
++
++
++def _instant(ts):
++    """The moment a timestamp refers to, for sorting. Naive timestamps are read as UTC."""
++    dt = datetime.fromisoformat(ts)
++    if dt.tzinfo is None:
++        dt = dt.replace(tzinfo=timezone.utc)
++    return dt
++
++
++def _is_subscription(row):
++    return row["desc"].endswith(SUFFIX)
++
++
++def expand_recurring(rows, until):
++    """Add a copy of each subscription row for every later month up to and including `until`.
++
++    Dates are handled on the timestamp as written (its local date), so a copy keeps
++    the original's time of day and UTC offset. The day of month is clamped to the
++    last day of shorter months, always starting from the original day.
++    """
++    end_y, end_m = _parse_month(until)
++    end_index = end_y * 12 + (end_m - 1)
++
++    originals = [dict(r) for r in rows]
++    copies = []
++    for r in rows:
++        if not _is_subscription(r):
++            continue
++        ts = r["ts"]
++        local = datetime.fromisoformat(ts)
++        rest = ts[10:]  # "T08:00:00-06:00": time of day and offset, kept as written
++        index = local.year * 12 + (local.month - 1) + 1
++        while index <= end_index:
++            y, m = divmod(index, 12)
++            m += 1
++            day = min(local.day, calendar.monthrange(y, m)[1])
++            copy = dict(r)
++            copy["id"] = f"{r['id']}-{y:04d}-{m:02d}"
++            copy["ts"] = f"{y:04d}-{m:02d}-{day:02d}{rest}"
++            copies.append(copy)
++            index += 1
++
++    # sorted() is stable: equal timestamps keep originals (in input order) before copies.
++    return sorted(originals + copies, key=lambda r: _instant(r["ts"]))

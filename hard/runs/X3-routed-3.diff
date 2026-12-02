@@ -1,0 +1,236 @@
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,13 +1,228 @@
++"""CSV import for budget trackers, tolerant of what real bank exports look like."""
++import unicodedata
+ from datetime import datetime, timezone
++from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
++
++_CENT = Decimal("0.01")
++_ONE = Decimal(1)
++
++# Column names we understand. Anything else is ignored.
++_FIELDS = ("id", "ts", "desc", "category", "amount_cents", "amount")
++# Currency decoration that may surround a number.
++_CURRENCY = "$€£¥₹₩₽¢"
++_DROP = set(_CURRENCY) | set(",     ") | {"'"}
++_CURRENCY_WORDS = ("usd", "cad", "aud", "eur", "gbp", "nzd", "chf")
++
++
++def _normalize_header(name):
++    """Fold a header cell to a comparable key: BOM/unicode folded, trimmed, lowercased."""
++    text = unicodedata.normalize("NFKC", name).replace("﻿", "")
++    return " ".join(text.split()).casefold()
++
++
++def _header_key(name):
++    """Match a header cell to a known field, tolerating spaces and underscores."""
++    key = _normalize_header(name)
++    squeezed = key.replace("_", " ")
++    for field in _FIELDS:
++        if squeezed == field.replace("_", " "):
++            return field
++    return None
++
++
++def _sniff_delimiter(header_line):
++    """Pick the field separator from the header line. Comma is the default."""
++    for delim in (",", "\t", ";"):
++        if delim in header_line:
++            return delim
++    return ","
++
++
++def _split_records(text, delim):
++    """Split CSV text into records of (value, was_quoted) pairs.
++
++    Handles quoted fields (with commas and doubled quotes inside them), spaces around
++    unquoted values, and blank lines anywhere. Newlines inside quotes are kept.
++    """
++    records = []
++    fields = []
++    buf = []
++    quoted = False
++    in_quotes = False
++    after_close = False
++    i, n = 0, len(text)
++
++    def end_field():
++        nonlocal buf, quoted, after_close
++        fields.append(("".join(buf), quoted))
++        buf = []
++        quoted = False
++        after_close = False
++
++    while i < n:
++        c = text[i]
++
++        if in_quotes:
++            if c == '"':
++                if i + 1 < n and text[i + 1] == '"':
++                    buf.append('"')
++                    i += 2
++                    continue
++                in_quotes = False
++                after_close = True
++                i += 1
++                continue
++            buf.append(c)
++            i += 1
++            continue
++
++        if c == '"':
++            # A quote opens a field only when nothing but spaces came before it.
++            if not "".join(buf).strip():
++                buf = []
++                quoted = True
++                in_quotes = True
++            else:
++                buf.append(c)
++            i += 1
++            continue
++
++        if c == delim:
++            end_field()
++            i += 1
++            continue
++
++        if c == "\n":
++            end_field()
++            # A line with a single empty, unquoted value is a blank line: drop it.
++            if len(fields) == 1 and not fields[0][1] and not fields[0][0].strip():
++                fields = []
++            else:
++                records.append(fields)
++                fields = []
++            i += 1
++            continue
++
++        if after_close and c.isspace():
++            i += 1  # spaces after a closing quote are not part of the value
++            continue
++
++        buf.append(c)
++        i += 1
++
++    if buf or quoted or fields:
++        end_field()
++        if not (len(fields) == 1 and not fields[0][1] and not fields[0][0].strip()):
++            records.append(fields)
++    return records
++
++
++def _map_columns(header):
++    """Map each known field to a column index, ignoring unknown columns.
++
++    The first column winning a field is kept, so an unexpected extra column cannot
++    shadow the real one.
++    """
++    index = {}
++    for i, name in enumerate(header):
++        field = _header_key(name)
++        if field is not None and field not in index:
++            index[field] = i
++    return index
++
++
++def _to_decimal(raw):
++    """Parse a numeric cell into a Decimal, or None when the cell holds no number."""
++    text = raw.strip()
++    if not text:
++        return None
++    negative = False
++    if text.startswith("(") and text.endswith(")"):
++        negative = True
++        text = text[1:-1]
++    text = text.replace("−", "-").replace("–", "-").replace("—", "-")
++    lowered = text.lstrip().casefold()
++    for word in _CURRENCY_WORDS:
++        if lowered.startswith(word):
++            text = text.lstrip()[len(word):]
++            break
++    text = "".join(ch for ch in text if ch not in _DROP)
++    if text.endswith("-"):
++        negative = True
++        text = text[:-1]
++    if text.startswith("+"):
++        text = text[1:]
++    if not text:
++        return None
++    try:
++        value = Decimal(text)
++    except InvalidOperation:
++        raise ValueError(f"invalid amount: {raw!r}")
++    if not value.is_finite():
++        raise ValueError(f"invalid amount: {raw!r}")
++    return -value if negative else value
++
++
++def _to_cents_cents(raw):
++    """Whole cents from an amount_cents cell."""
++    value = _to_decimal(raw)
++    if value is None:
++        return 0
++    return int(value.quantize(_ONE, rounding=ROUND_HALF_EVEN))
++
++
++def _to_cents_dollars(raw):
++    """Dollars from an amount cell -> whole cents, rounding half to even."""
++    value = _to_decimal(raw)
++    if value is None:
++        return 0
++    return int(value.quantize(_CENT, rounding=ROUND_HALF_EVEN) * 100)
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
+-    lines = [l for l in text.strip().splitlines() if l.strip()]
++    """Parse rows of id,timestamp,description,amount_cents,category.
++
++    The first non-blank line is a header. Header names are matched case-insensitively
++    and in any order, unknown columns are ignored, and either ``amount_cents`` or a
++    dollars ``amount`` column may supply the value. Quoted fields, doubled quotes,
++    spaces around values, a leading BOM, Windows line endings and blank lines are all
++    accepted.
++    """
++    if isinstance(text, (bytes, bytearray)):
++        text = bytes(text).decode("utf-8-sig")
++    if text.startswith("﻿"):
++        text = text[1:]
++
++    text = text.replace("\r\n", "\n").replace("\r", "\n")
++    header_line = next((l for l in text.split("\n") if l.strip()), "")
++    records = _split_records(text, _sniff_delimiter(header_line))
++    if not records:
++        return []
++
++    index = _map_columns([value for value, _ in records[0]])
+     rows = []
+-    for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++    for record in records[1:]:
++        def cell(field):
++            i = index.get(field)
++            if i is None or i >= len(record):
++                return ""
++            value, was_quoted = record[i]
++            return value if was_quoted else value.strip()
++
++        if "amount_cents" in index:
++            amount_cents = _to_cents_cents(cell("amount_cents"))
++        elif "amount" in index:
++            amount_cents = _to_cents_dollars(cell("amount"))
++        else:
++            amount_cents = 0
++
++        rows.append({
++            "id": cell("id"),
++            "ts": cell("ts"),
++            "desc": cell("desc"),
++            "amount_cents": amount_cents,
++            "category": cell("category"),
++        })
+     return rows
+ 
+ 

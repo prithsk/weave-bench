@@ -1,0 +1,73 @@
+--- a/budgetkit/recur.py
++++ b/budgetkit/recur.py
+@@ -0,0 +1,70 @@
++"""Expand monthly subscription rows into later months.
++
++A subscription row's description ends with " (monthly)". Each such row gains one
++copy per later month up to and including `until` ("YYYY-MM"); the original stays.
++"""
++import calendar
++from datetime import datetime, timezone
++
++SUFFIX = " (monthly)"
++
++
++def _parse_until(until):
++    year, month = until.split("-")
++    return int(year), int(month)
++
++
++def _is_subscription(row):
++    return str(row["desc"]).endswith(SUFFIX)
++
++
++def _sort_time(ts):
++    """The instant a timestamp refers to, as an aware UTC datetime."""
++    dt = datetime.fromisoformat(ts)
++    if dt.tzinfo is None:
++        return dt.replace(tzinfo=timezone.utc)
++    return dt.astimezone(timezone.utc)
++
++
++def _make_copy(row, year, month):
++    """A copy of `row` on (year, month), keeping its day, time of day and UTC offset."""
++    dt = datetime.fromisoformat(row["ts"])
++    # Same day of the original, clamped to the target month's length.
++    day = min(dt.day, calendar.monthrange(year, month)[1])
++    if dt.tzinfo is not None:
++        # Pin the original's UTC offset so the copy keeps it exactly.
++        dt = dt.replace(year=year, month=month, day=day, tzinfo=timezone(dt.utcoffset()))
++    else:
++        dt = dt.replace(year=year, month=month, day=day)
++    new = dict(row)
++    new["id"] = f"{row['id']}-{year:04d}-{month:02d}"
++    new["ts"] = dt.isoformat()
++    return new
++
++
++def expand_recurring(rows, until):
++    """Return a new list: subscription rows plus one copy per later month through `until`.
++
++    Non-subscriptions and subscriptions dated after `until` pass through unchanged.
++    Sorted by timestamp; on a tie, input rows (in input order) come before copies.
++    """
++    until_y, until_m = _parse_until(until)
++    copies = []
++    for row in rows:
++        if not _is_subscription(row):
++            continue
++        dt = datetime.fromisoformat(row["ts"])
++        y, m = dt.year, dt.month
++        if (y, m) > (until_y, until_m):
++            continue
++        months_ahead = (until_y * 12 + until_m) - (y * 12 + m)
++        for k in range(1, months_ahead + 1):
++            ty, tm = divmod(y * 12 + m + k - 1, 12)
++            copies.append(_make_copy(row, ty, tm + 1))
++
++    # tier 0 = input rows, tier 1 = copies; ties keep that order and then
++    # input/creation order within each tier (Python's sort is stable).
++    entries = [(0, i, r) for i, r in enumerate(rows)]
++    entries += [(1, i, r) for i, r in enumerate(copies)]
++    entries.sort(key=lambda e: (_sort_time(e[2]["ts"]), e[0], e[1]))
++    return [e[2] for e in entries]

@@ -1,0 +1,201 @@
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,13 +1,193 @@
++"""CSV parsing for budgetkit.
++
++`parse_csv` is deliberately forgiving: it accepts the kinds of files real banks
++export (byte order marks, CRLF line endings, reordered/miscased headers, quoting,
++stray whitespace and blank lines) and normalises them into plain row dicts.
++"""
++
+ from datetime import datetime, timezone
++from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
++
++BOM = "﻿"
++
++#: The UTF-8 BOM bytes (EF BB BF) mis-decoded as latin-1/cp1252.
++MOJIBAKE_BOM = "ï»¿"
++
++#: Columns parse_csv understands. Anything else in the header is ignored.
++KNOWN = ("id", "ts", "desc", "amount_cents", "category")
++
++
++def _norm_header(name):
++    """Normalise a header cell: trim it, lowercase it, spaces inside become '_'."""
++    return "_".join(name.split()).lower()
++
++
++def _strip_bom(text):
++    """Remove a leading byte order mark, however the text was decoded.
++
++    A BOM can arrive as a real ``\\ufeff`` (decoded with ``utf-8-sig``/``utf-8``)
++    or, if the file was read with a single-byte codec such as cp1252, as the
++    three characters ``ï»¿``. In the latter case re-decoding as UTF-8 restores
++    the intended text. Repeated marks are stripped, since a file may already
++    contain one and be written again with ``utf-8-sig``.
++    """
++    while True:
++        if text.startswith(BOM):
++            text = text[len(BOM):]
++        elif text.startswith(MOJIBAKE_BOM):
++            try:
++                text = text.encode("latin-1").decode("utf-8-sig")
++            except (UnicodeDecodeError, UnicodeEncodeError):
++                text = text[len(MOJIBAKE_BOM):]
++        else:
++            return text
++
++
++def _records(text):
++    """Split CSV text into records of ``(value, was_quoted)`` fields.
++
++    Quoted fields keep their contents verbatim (commas, doubled quotes and
++    embedded newlines included); unquoted fields have surrounding whitespace
++    removed. Blank lines are dropped.
++    """
++    records = []
++    row = []
++    buf = []
++    in_quotes = False
++    quoted_field = False
++    i, n = 0, len(text)
++
++    def end_field():
++        nonlocal buf, quoted_field
++        value = "".join(buf)
++        row.append((value if quoted_field else value.strip(), quoted_field))
++        buf = []
++        quoted_field = False
++
++    def end_row():
++        nonlocal row
++        end_field()
++        # A record with no content is a blank line: either a single empty
++        # unquoted field, or a run of empty fields such as ",,,,".
++        if any(value != "" for value, _ in row):
++            records.append(row)
++        row = []
++
++    while i < n:
++        c = text[i]
++
++        if in_quotes:
++            if c == '"':
++                if i + 1 < n and text[i + 1] == '"':  # doubled quote -> literal quote
++                    buf.append('"')
++                    i += 2
++                    continue
++                in_quotes = False
++                i += 1
++                continue
++            if c == "\r":  # normalise line endings inside a quoted field
++                i += 2 if (i + 1 < n and text[i + 1] == "\n") else 1
++                buf.append("\n")
++                continue
++            buf.append(c)
++            i += 1
++            continue
++
++        if c == '"' and not "".join(buf).strip():
++            buf = []  # drop any indentation before the opening quote
++            quoted_field = True
++            in_quotes = True
++            i += 1
++            continue
++
++        if c == ",":
++            end_field()
++            i += 1
++            continue
++
++        if c in "\r\n":
++            i += 2 if (c == "\r" and i + 1 < n and text[i + 1] == "\n") else 1
++            end_row()
++            continue
++
++        buf.append(c)
++        i += 1
++
++    if buf or row or quoted_field or in_quotes:
++        end_row()
++
++    return records
++
++
++def _cents(value):
++    """Parse an integer cents value, tolerating a trailing '.0'."""
++    try:
++        return int(value)
++    except ValueError:
++        pass
++    try:
++        amount = Decimal(value)
++    except InvalidOperation:
++        raise ValueError(f"invalid amount_cents: {value!r}") from None
++    if not amount.is_finite() or amount != amount.to_integral_value():
++        raise ValueError(f"invalid amount_cents: {value!r}")
++    return int(amount)
++
++
++def _dollars_to_cents(value):
++    """Convert a dollars string to whole cents, rounding half to even."""
++    try:
++        dollars = Decimal(value)
++    except InvalidOperation:
++        raise ValueError(f"invalid amount: {value!r}") from None
++    if not dollars.is_finite():
++        raise ValueError(f"invalid amount: {value!r}")
++    with localcontext() as ctx:
++        ctx.prec = 60  # keep large amounts exact; only sub-cent digits are rounded
++        return int((dollars * 100).to_integral_value(rounding=ROUND_HALF_EVEN))
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
+-    lines = [l for l in text.strip().splitlines() if l.strip()]
++    """Parse rows of id,timestamp,description,amount_cents,category.
++
++    The first non-blank line is the header; its columns may appear in any order
++    and in any case. An ``amount`` column in dollars is accepted in place of
++    ``amount_cents``. Returns dicts with string ``id``/``ts``/``desc``/
++    ``category`` and integer ``amount_cents``.
++    """
++    text = _strip_bom(text)
++    records = _records(text)
++    if not records:
++        return []
++
++    index = {}
++    for pos, (name, _) in enumerate(records[0]):
++        key = _norm_header(name)
++        if key and key not in index:
++            index[key] = pos
++
+     rows = []
+-    for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++    for record in records[1:]:
++        values = [value for value, _ in record]
++
++        def cell(name):
++            pos = index.get(name)
++            return values[pos] if pos is not None and pos < len(values) else ""
++
++        row = {
++            "id": cell("id"),
++            "ts": cell("ts"),
++            "desc": cell("desc"),
++            "category": cell("category"),
++        }
++        if "amount_cents" in index:
++            row["amount_cents"] = _cents(cell("amount_cents"))
++        elif "amount" in index:
++            row["amount_cents"] = _dollars_to_cents(cell("amount"))
++        else:
++            raise ValueError("CSV has no amount_cents or amount column")
++        rows.append(row)
++
+     return rows
+ 
+ 

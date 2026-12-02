@@ -1,0 +1,162 @@
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,13 +1,154 @@
++"""Parse bank CSV exports into rows of id/ts/desc/amount_cents/category."""
+ from datetime import datetime, timezone
++from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
++
++_CENT = Decimal("0.01")
++_WHOLE = Decimal("1")
++
++# Header names we recognise, mapped to the row key each one fills.
++_KNOWN = ("id", "ts", "desc", "amount_cents", "category", "amount")
++
++
++def _records(text):
++    r"""Split CSV text into records of cell text.
++
++    A record ends at \n, \r\n or \r.  Quoted cells keep the commas, newlines
++    and doubled quotes ("" for one quote) inside them; whitespace around
++    unquoted cells, and around a quoted cell's quotes, is dropped.
++    """
++    records = []
++    record = []
++    i, n = 0, len(text)
++    while i < n:
++        # Leading blanks before a value are padding, not part of it.
++        j = i
++        while j < n and text[j] in " \t":
++            j += 1
++        if j < n and text[j] == '"':
++            j += 1
++            buf = []
++            closed = False
++            while j < n:
++                ch = text[j]
++                if ch == '"':
++                    if j + 1 < n and text[j + 1] == '"':
++                        buf.append('"')
++                        j += 2
++                        continue
++                    j += 1
++                    closed = True
++                    break
++                buf.append(ch)
++                j += 1
++            if closed:
++                k = j
++                while k < n and text[k] in " \t":
++                    k += 1
++                if k < n and text[k] not in ",\r\n":
++                    # Trailing junk after the closing quote: keep it rather
++                    # than silently dropping the rest of the line.
++                    while k < n and text[k] not in ",\r\n":
++                        buf.append(text[k])
++                        k += 1
++                j = k
++            record.append("".join(buf))
++            i = j
++        else:
++            buf = []
++            while j < n and text[j] not in ",\r\n":
++                buf.append(text[j])
++                j += 1
++            record.append("".join(buf).strip())
++            i = j
++        if i < n and text[i] == ",":
++            i += 1
++            continue
++        records.append(record)
++        record = []
++        if i < n:
++            if text[i] == "\r":
++                i += 2 if i + 1 < n and text[i + 1] == "\n" else 1
++            else:
++                i += 1
++    if record:
++        records.append(record)
++    return records
++
++
++def _number(raw):
++    """Turn a money cell such as " 12.34 ", "$1,234.56" or "(0.5)" into a Decimal."""
++    s = raw.strip().replace("$", "").replace(",", "").replace(" ", "")
++    negative = s.startswith("(") and s.endswith(")")
++    if negative:
++        s = s[1:-1]
++    try:
++        value = Decimal(s)
++    except InvalidOperation:
++        raise ValueError(f"invalid amount: {raw!r}") from None
++    if not value.is_finite():
++        raise ValueError(f"invalid amount: {raw!r}")
++    return -value if negative else value
++
++
++def _dollars_to_cents(raw):
++    """Convert dollars such as "12.34" or "-0.5" to whole cents, half to even."""
++    cents = _number(raw).quantize(_CENT, rounding=ROUND_HALF_EVEN) * 100
++    return int(cents)
++
++
++def _cents_to_int(raw):
++    """Read a cell already counted in cents, tolerating a fractional remainder."""
++    value = _number(raw)
++    if value != value.to_integral_value():
++        value = value.quantize(_WHOLE, rounding=ROUND_HALF_EVEN)
++    return int(value)
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
+-    lines = [l for l in text.strip().splitlines() if l.strip()]
++    """Parse rows of id,timestamp,description,amount_cents,category.
++
++    The first non-blank line is the header; later blank lines are skipped.
++    Header names may arrive in any order or case, padded with spaces, and
++    columns we do not know are ignored.  A column named `amount`, holding
++    dollars rather than cents, may stand in for `amount_cents`.
++    """
++    if isinstance(text, (bytes, bytearray)):
++        text = bytes(text).decode("utf-8-sig")
++    text = text.lstrip("﻿")
++    records = [r for r in _records(text) if any(c.strip() for c in r)]
++    if not records:
++        return []
++    header = [c.strip().lower().lstrip("﻿") for c in records[0]]
++    index = {name: header.index(name) for name in _KNOWN if name in header}
++    if "amount_cents" in index:
++        amount_at, in_dollars = index["amount_cents"], False
++    elif "amount" in index:
++        amount_at, in_dollars = index["amount"], True
++    else:
++        amount_at, in_dollars = None, False
++
++    def cell(record, name):
++        at = index.get(name)
++        return record[at] if at is not None and at < len(record) else ""
++
+     rows = []
+-    for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++    for record in records[1:]:
++        raw = ""
++        if amount_at is not None and amount_at < len(record):
++            raw = record[amount_at].strip()
++        if not raw:
++            cents = 0
++        elif in_dollars:
++            cents = _dollars_to_cents(raw)
++        else:
++            cents = _cents_to_int(raw)
++        rows.append({
++            "id": cell(record, "id"),
++            "ts": cell(record, "ts"),
++            "desc": cell(record, "desc"),
++            "amount_cents": cents,
++            "category": cell(record, "category"),
++        })
+     return rows
+ 
+ 

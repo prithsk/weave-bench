@@ -1,0 +1,48 @@
+--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -2,7 +2,7 @@
+ 
+ from __future__ import annotations
+ 
+-from math import log
++import re
+ 
+ from humanize.i18n import _gettext as _
+ 
+@@ -96,7 +96,34 @@
+     if abs_bytes < base:
+         return f"{int(bytes_)}B" if gnu else _("%d Bytes") % int(bytes_)
+ 
+-    exp = int(min(log(abs_bytes, base), len(suffix)))
++    # Find the largest unit not exceeding the value. Integer powers are used
++    # instead of ``log`` to avoid floating-point error at exact boundaries.
++    exp = 1
++    while exp < len(suffix) and abs_bytes >= base ** (exp + 1):
++        exp += 1
++
++    number = format % (bytes_ / (base**exp))
++    # Rounding may push the value up to a whole next unit (e.g. 999999 ->
++    # "1000.0" kB); if so, express it in the next unit instead ("1.0" MB).
++    if exp < len(suffix):
++        rounded = _parse_number(number)
++        if rounded is not None and abs(rounded) >= base:
++            exp += 1
++            number = format % (bytes_ / (base**exp))
++
+     space = "" if gnu else " "
+-    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
++    ret: str = number + space + _(suffix[exp - 1])
+     return ret
++
++
++_NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
++
++
++def _parse_number(text: str) -> float | None:
++    """Return the numeric value shown in a formatted string, if any."""
++    try:
++        return float(text)
++    except ValueError:
++        pass
++    match = _NUMBER_RE.search(text)
++    return float(match.group()) if match else None

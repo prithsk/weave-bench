@@ -1,0 +1,75 @@
+--- a/src/humanize/time.py
++++ b/src/humanize/time.py
+@@ -61,10 +61,28 @@
+     Returns:
+         datetime.timedelta: Absolute timedelta.
+     """
++    # Negating the timedelta directly (rather than computing
++    # `now - (now + delta)`) avoids an OverflowError when `now + delta` would
++    # fall outside the range supported by `datetime`.
+     if delta.days < 0:
+-        now = _now()
+-        return now - (now + delta)
++        return -delta
+     return delta
++
++
++def _subtract_clamped(now: dt.datetime, delta: dt.timedelta) -> dt.datetime:
++    """Return `now - delta`, clamped to the range supported by `datetime`.
++
++    The result is only used to tell past from future, so when the exact date is not
++    representable, the closest representable one (on the correct side of `now`) is
++    returned instead of raising `OverflowError`.
++    """
++    import datetime as dt
++
++    try:
++        return now - delta
++    except OverflowError:
++        bound = dt.datetime.min if delta > dt.timedelta(0) else dt.datetime.max
++        return bound.replace(tzinfo=now.tzinfo)
+ 
+ 
+ def _date_and_delta(
+@@ -82,15 +100,15 @@
+         date = value
+         delta = now - value
+     elif isinstance(value, dt.timedelta):
+-        date = now - value
++        date = _subtract_clamped(now, value)
+         delta = value
+     else:
+         try:
+             value = value if precise else round(value)
+             delta = dt.timedelta(seconds=value)
+-            date = now - delta
+         except (ValueError, TypeError):
+             return None, value
++        date = _subtract_clamped(now, delta)
+     return date, _abs_timedelta(delta)
+ 
+ 
+@@ -321,7 +339,22 @@
+     import datetime as dt
+ 
+     if isinstance(value, dt.datetime) and value.tzinfo is not None:
+-        value = dt.datetime.fromtimestamp(value.timestamp())  # noqa: DTZ006
++        try:
++            value = dt.datetime.fromtimestamp(value.timestamp())  # noqa: DTZ006
++        except (OverflowError, OSError, ValueError):
++            # Outside the range the platform's local-time conversion supports
++            # (e.g. far-future dates on Windows, or a local offset pushing the
++            # result past year 9999). Fall back to the current local UTC offset,
++            # which is more than precise enough at such distances.
++            try:
++                utc = value.astimezone(dt.timezone.utc).replace(tzinfo=None)
++            except OverflowError:
++                utc = value.replace(tzinfo=None)
++            offset = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
++            try:
++                value = utc + offset
++            except OverflowError:
++                value = utc
+     return value
+ 
+ 

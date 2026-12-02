@@ -1,0 +1,131 @@
+--- a/budgetkit/config.py
++++ b/budgetkit/config.py
+@@ -1 +1,6 @@
+-DEFAULTS = {"tax_rate": 0.0825, "page_size": 20}
++DEFAULTS = {
++    "tax_rate": 0.0825,
++    "page_size": 20,
++    # Value of one unit of each currency in USD.
++    "rates": {"USD": 1.0, "EUR": 1.08, "JPY": 0.0067},
++}
+--- a/budgetkit/money.py
++++ b/budgetkit/money.py
+@@ -1,10 +1,54 @@
++from decimal import Decimal
++from fractions import Fraction
++
++from . import config
++
++
+ def format_cents(cents):
+-    """Format integer cents as dollars, for example 12345 -> "$123.45"."""
+-    dollars = cents // 100
+-    rem = cents % 100
+-    return f"${dollars}.{rem:02d}"
++    """Format integer cents as dollars, for example 12345 -> "$123.45" and -80 -> "-$0.80"."""
++    sign = "-" if cents < 0 else ""
++    dollars, rem = divmod(abs(cents), 100)
++    return f"{sign}${dollars}.{rem:02d}"
+ 
+ 
+ def round_cents(x):
+     """Round a fractional number of cents to whole cents."""
+     return int(x + 0.5)
++
++
++def normalize_currency(code):
++    """Upper-case currency code. A missing or blank code means USD."""
++    code = (code or "").strip().upper()
++    return code or "USD"
++
++
++def _exact(rate):
++    """The rate as an exact fraction. A float is taken as written (0.0067, not its binary approximation)."""
++    if isinstance(rate, float):
++        return Fraction(repr(rate))
++    if isinstance(rate, (int, Fraction, Decimal)):
++        return Fraction(rate)
++    return Fraction(str(rate))
++
++
++def to_usd_cents(amount_cents, currency="USD"):
++    """Convert an amount in `currency` (in that currency's cents) to whole USD cents.
++
++    Rates are read from config.DEFAULTS["rates"] on every call. The exact product of the
++    amount and the rate is rounded half to even. An unknown currency raises ValueError.
++    """
++    code = normalize_currency(currency)
++    rates = config.DEFAULTS["rates"]
++    if code in rates:
++        rate = rates[code]
++    else:
++        matches = [v for k, v in rates.items() if str(k).strip().upper() == code]
++        if not matches:
++            raise ValueError(f"unknown currency: {code}")
++        rate = matches[0]
++    return round(Fraction(amount_cents) * _exact(rate))
++
++
++def row_usd_cents(row):
++    """A parsed row's amount in USD cents. A row without a currency is USD."""
++    return to_usd_cents(row["amount_cents"], row.get("currency"))
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,13 +1,22 @@
+ from datetime import datetime, timezone
++
++from .money import normalize_currency
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
++    """Parse rows of id,timestamp,description,amount_cents,category[,currency]. The first line is a header.
++
++    amount_cents stays in the row's own currency. Each row gets a `currency` key with the
++    upper-case code; a file without the currency column, or an empty cell, means USD.
++    """
+     lines = [l for l in text.strip().splitlines() if l.strip()]
+     rows = []
+     for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++        parts = line.split(",")
++        rid, ts, desc, amount, cat = parts[:5]
++        currency = parts[5] if len(parts) > 5 else ""
++        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat,
++                     "currency": normalize_currency(currency)})
+     return rows
+ 
+ 
+--- a/budgetkit/report.py
++++ b/budgetkit/report.py
+@@ -1,5 +1,6 @@
+ from datetime import datetime, timezone
+ from .util import calc_tot
++from .money import row_usd_cents
+ from .budget import remaining
+ 
+ 
+@@ -21,7 +22,7 @@
+     out = {}
+     for r in rows:
+         m = _month(r["ts"])
+-        out[m] = out.get(m, 0) + r["amount_cents"]
++        out[m] = out.get(m, 0) + row_usd_cents(r)
+     return out
+ 
+ 
+--- a/budgetkit/util.py
++++ b/budgetkit/util.py
+@@ -1,6 +1,9 @@
++from .money import row_usd_cents
++
++
+ def calc_tot(items):
+-    """Sum the amount_cents of a list of rows."""
+-    return sum(r["amount_cents"] for r in items)
++    """Sum a list of rows in USD cents, converting each row on its own before adding."""
++    return sum(row_usd_cents(r) for r in items)
+ 
+ 
+ def paginate(items, page, size):

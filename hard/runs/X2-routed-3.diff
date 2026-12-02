@@ -1,0 +1,77 @@
+--- a/budgetkit/recur.py
++++ b/budgetkit/recur.py
+@@ -0,0 +1,74 @@
++"""Expand monthly subscriptions ("description (monthly)") into later months."""
++import calendar
++from datetime import datetime, timezone
++
++SUFFIX = " (monthly)"
++
++
++def _parse_until(until):
++    """The first instant of the month `until`, a string such as "2026-04"."""
++    year, month = until.split("-")
++    return datetime(int(year), int(month), 1)
++
++
++def _add_months(year, month, n):
++    """(year, month) shifted n months forward."""
++    total = month - 1 + n
++    return year + total // 12, total % 12 + 1
++
++
++def _is_subscription(row):
++    desc = row.get("desc")
++    return isinstance(desc, str) and desc.endswith(SUFFIX)
++
++
++def _as_utc(ts):
++    """An aware datetime for an ISO timestamp, assuming UTC when no offset is given."""
++    when = datetime.fromisoformat(ts)
++    if when.tzinfo is None:
++        when = when.replace(tzinfo=timezone.utc)
++    return when
++
++
++def _copy_for(row, original, year, month):
++    """A copy of `row` (parsed as `original`) landing in the given month.
++
++    The day of month always comes from the original row, clamped to the last
++    day of a shorter month; the time of day and the UTC offset are unchanged.
++    """
++    day = min(original.day, calendar.monthrange(year, month)[1])
++    target = original.replace(year=year, month=month, day=day, tzinfo=original.tzinfo)
++    copy = dict(row)
++    copy["id"] = f"{row['id']}-{year:04d}-{month:02d}"
++    copy["ts"] = target.isoformat()
++    return copy
++
++
++def expand_recurring(rows, until):
++    """Add one copy of every subscription row for each later month up to `until`.
++
++    `until` is a month written as "YYYY-MM" and is inclusive. Rows that are not
++    subscriptions, and subscriptions whose own month is after `until`, pass
++    through unchanged. Returns a new list sorted by timestamp; when timestamps
++    are equal, original rows come first in their input order, then the copies.
++    The input rows and the input list are never modified.
++    """
++    limit = _parse_until(until)
++    entries = []
++    for position, row in enumerate(rows):
++        when = _as_utc(row["ts"])
++        entries.append((when, 0, position, 0, row))
++        if not _is_subscription(row):
++            continue
++        original = datetime.fromisoformat(row["ts"])
++        first = datetime(original.year, original.month, 1)
++        if first > limit:
++            continue
++        months = (limit.year - first.year) * 12 + (limit.month - first.month)
++        for n in range(1, months + 1):
++            year, month = _add_months(original.year, original.month, n)
++            copy = _copy_for(row, original, year, month)
++            when = _as_utc(copy["ts"])
++            entries.append((when, 1, position, n, copy))
++    entries.sort(key=lambda e: e[:4])
++    return [entry[4] for entry in entries]

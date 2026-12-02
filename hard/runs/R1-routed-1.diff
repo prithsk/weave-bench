@@ -1,0 +1,39 @@
+--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -274,7 +274,6 @@
+         return f"{negative_prefix}{value}"
+ 
+     ordinal = bisect.bisect_right(powers, value)
+-    largest_ordinal = ordinal == len(powers)
+ 
+     # Consider the biggest power of 10 that is smaller than value
+     ordinal -= 1
+@@ -282,10 +281,25 @@
+     chopped = value / power
+     rounded_value = float(format % chopped)
+ 
+-    if not largest_ordinal and rounded_value * power == powers[ordinal + 1]:
+-        # After rounding, we end up just at the next power
++    # After rounding, we may end up at (or past) the next power of 10, which means
++    # the value must be re-expressed in the next unit. Compare as integers:
++    # `rounded_value * power` is a float, and float rounding means it needn't
++    # compare equal to the exact power of ten (e.g. 1000.0 * 10**21 != 10**24).
++    if ordinal + 1 < len(powers) and int(rounded_value * power) >= powers[ordinal + 1]:
+         ordinal += 1
+-        rounded_value = 1.0
++        power = powers[ordinal]
++        # Display the carry as 1 unit of the next unit rather than 1000 of the
++        # old one, unless the format cannot represent 1 (e.g. "%.0f" -> "1000").
++        rounded_value = float(format % (value / power))
++        if ordinal + 1 < len(powers) and int(rounded_value * power) >= powers[ordinal + 1]:
++            # Rounding carried again (e.g. 999950 with "%.0f"): keep only
++            # mantissas the format can show exactly, falling back to 1.0.
++            candidate = 1.0
++            if int(float(format % 1000.0) * power) < powers[ordinal + 1]:
++                candidate = float(format % 1000.0)
++            elif len(str(int(rounded_value))) > len(str(int(candidate))):
++                candidate = rounded_value
++            rounded_value = candidate
+ 
+     singular, plural = human_powers[ordinal]
+     unit = _ngettext(singular, plural, math.ceil(rounded_value))

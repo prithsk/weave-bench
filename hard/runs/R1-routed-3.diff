@@ -1,0 +1,226 @@
+--- a/.probe2.py
++++ b/.probe2.py
+@@ -0,0 +1,41 @@
++import bisect
++import os
++import sys
++from decimal import Decimal, ROUND_HALF_EVEN
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
++import humanize
++from humanize import number
++
++powers = number.powers
++print("powers:", powers)
++print("len human_powers:", len(number.human_powers))
++
++# What do the pinned test cases require?
++checks = [
++    (10**36, "%.1f", "1000.0 decillion"),  # must NOT carry (next power in list is 10**100)
++    (10**33 - 1, "%.1f", None),  # wants carry to septendecillion? no unit -> what?
++    (10**24 - 1, "%.1f", None),  # wants "1.0 septillion"
++    (10**100 - 1, "%.1f", None),  # googol is last: largest_ordinal, no carry possible
++    (10**101, "%.1f", None),
++]
++for v, f, _ in checks:
++    ordinal = bisect.bisect_right(powers, v) - 1
++    power = powers[ordinal]
++    chopped = v / power
++    rounded = float(f % chopped)
++    nxt = powers[ordinal + 1] if ordinal + 1 < len(powers) else None
++    exact = Decimal(f % chopped) * power if nxt is not None else None
++    print()
++    print("value:", v, "ordinal:", ordinal, "power:", power)
++    print("  chopped:", chopped, "rounded:", rounded)
++    print("  next power:", nxt)
++    if nxt is not None:
++        print("  Decimal(rounded)*power == next:", exact == nxt)
++        print("  rounded >= 1000:", rounded >= 1000)
++    print("  intword now:", humanize.intword(v, f))
++
++# Round-half-even vs rounding direction matters?
++print()
++print("12450 %.0f:", float("%.0f" % 12.45), " (round-half-even)")
++print("12.45 exact? 12.45 float:", repr(12.45), "12.45*1000:", repr(12.45 * 1000))--- a/.probe3.py
++++ b/.probe3.py
+@@ -0,0 +1,51 @@
++import os
++import sys
++from decimal import Decimal
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
++import humanize
++from humanize import number
++
++powers = number.powers
++
++
++def digitize(v):
++    """%.1f-style digit string of chopped, computed from exact integer division."""
++    return v  # placeholder
++
++
++# Simulate: carry iff exact (rounded mantissa as integer scaled) * power == next power
++def would_carry(value, fmt):
++    import bisect
++    ordinal = bisect.bisect_right(powers, value) - 1
++    if ordinal == len(powers) - 1:
++        return None, "largest"
++    power = powers[ordinal]
++    # exact chopped = value / power as a Fraction would be, but we only have float
++    chopped = value / power  # float
++    formatted = fmt % chopped  # string
++    rounded = float(formatted)
++    nxt = powers[ordinal + 1]
++    # ORIGINAL semantic: rounded * power == next power  (exact arithmetic)
++    carry_exact = Decimal(formatted) * power == nxt
++    carry_naive = rounded >= 1000
++    return carry_exact, carry_naive, formatted
++
++
++tests = [
++    (10**24 - 1, "%.1f", "carry needed -> 1.0 septillion"),
++    (10**36, "%.1f", "MUST NOT carry -> 1000.0 decillion (gap to googol)"),
++    (10**33 - 1, "%.1f", "carry -> 1.0 decillion"),
++    (10**3 - 1, "%.1f", "below powers[0]? 999 -> 999"),
++    (10**6 - 1, "%.1f", "carry -> 1.0 million"),
++    (999500, "%.0f", "carry -> 1 million"),
++    (10**100 - 1, "%.1f", "at googol boundary, largest_ordinal handling"),
++    (10**101, "%.1f", "10.0 googol (no carry possible)"),
++    (10**99, "%.1f", "rounded to 1e100? -> 1.0 googol or 99999.. decillion"),
++    (10**99, "%.0f", ""),
++    (10**100 - 1, "%.0f", ""),
++]
++for v, f, note in tests:
++    exact, naive, formatted = would_carry(v, f)
++    print(f"{note}\n  v={v} fmt={f} formatted={formatted[:40]}... exact_carry={exact} naive>=1000={naive}")
++    print(f"    intword(orig-style check would be exact): {humanize.intword(v, f)}")--- a/.probe4.py
++++ b/.probe4.py
+@@ -0,0 +1,48 @@
++import os
++import sys
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
++import humanize
++
++units = [
++    "thousand", "million", "billion", "trillion", "quadrillion",
++    "quintillion", "sextillion", "septillion", "octillion",
++    "nonillion", "decillion",
++]
++names = ["10**3", "10**6", "10**9", "10**12", "10**15", "10**18", "10**21",
++         "10**24", "10**27", "10**30", "10**33"]
++
++print("== carry at every unit boundary (default %.1f) ==")
++for k in range(3, 34, 3):
++    v = 10**k - 1
++    print(f"10**{k}-1 -> {humanize.intword(v)!r}")
++
++print()
++print("== same with %.0f ==")
++for k in range(3, 34, 3):
++    v = 10**k - 1
++    print(f"10**{k}-1 %.0f -> {humanize.intword(v, '%.0f')!r}")
++
++print()
++print("== pinned regression cases ==")
++print("10**36        ->", humanize.intword(10**36), "(want 1000.0 decillion)")
++print("10**33        ->", humanize.intword(10**33), "(want 1.0 decillion)")
++print("999500 %.0f   ->", humanize.intword(999500, '%.0f'), "(want 1 million)")
++print("999499 %.0f   ->", humanize.intword(999499, '%.0f'), "(want 999 thousand)")
++print("10**100       ->", humanize.intword(10**100), "(want 1.0 googol)")
++print("10**101       ->", humanize.intword(10**101), "(want 10.0 googol)")
++print("2e100         ->", humanize.intword(2e100), "(want 2.0 googol)")
++print("-10**24-1 neg ->", humanize.intword(-(10**24 - 1)), "(want -1.0 septillion)")
++print("10**24-1 %.0f ->", humanize.intword(10**24 - 1, '%.0f'))
++print("10**24-1 %.3f ->", humanize.intword(10**24 - 1, '%.3f'))
++
++print()
++print("== values just below/above boundaries (should NOT wrongly carry) ==")
++for v in [10**24 - 10**21, 10**24 - 5 * 10**20, 999499, 10**6 - 1, 10**6 - 500,
++          10**21 - 1, 10**21 - 10**18]:
++    print(f"{v} -> {humanize.intword(v)!r}")
++
++print()
++print("== 10**100-1 (googol gap input) ==")
++print(humanize.intword(10**100 - 1))
++print(humanize.intword(10**100 - 1, '%.0f'))--- a/.probe_intword.py
++++ b/.probe_intword.py
+@@ -0,0 +1,33 @@
++import bisect
++import math
++import os
++import sys
++from decimal import Decimal
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
++
++import humanize
++from humanize import number
++
++cases = [
++    (10**24 - 1, "%.1f"),
++    (10**24 - 1, "%.0f"),
++    (10**21 - 1, "%.1f"),
++    (10**18 - 1, "%.1f"),
++    (999500, "%.0f"),
++    (10**100 - 1, "%.1f"),
++    (10**33 - 1, "%.1f"),
++]
++for v, f in cases:
++    print(v, f, "->", repr(humanize.intword(v, f)))
++
++print()
++for v in [10**24 - 1, 10**21 - 1, 10**100 - 1, 10**33 - 1]:
++    ordinal = bisect.bisect_right(number.powers, v) - 1
++    power = number.powers[ordinal]
++    chopped = v / power
++    rounded = float("%.1f" % chopped)
++    nxt = number.powers[ordinal + 1]
++    print(v, "power", power, "chopped", chopped, "rounded", rounded)
++    print("   rounded*power:", Decimal("%.1f" % chopped) * power)
++    print("   naive eq:", rounded * power == nxt, " float eq:", rounded * power == float(nxt))--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -220,6 +220,22 @@
+ )
+ 
+ 
++def _rounding_carries(formatted: str, power: int, next_power: int) -> bool:
++    """True when a rounded mantissa lands exactly on the next power of ten.
++
++    ``formatted`` is the format-expanded mantissa (the number of units in
++    ``power``), e.g. ``"1000.0"``. The check is done with :class:`decimal.Decimal`
++    so that it stays exact for the large powers (10**24 and above) where the
++    float product ``float(formatted) * power`` cannot represent every integer.
++    """
++    from decimal import Decimal
++
++    try:
++        return Decimal(formatted) * power == next_power
++    except Exception:  # e.g. an unsupported format produced something odd
++        return False
++
++
+ def intword(value: NumberOrString, format: str = "%.1f") -> str:
+     """Converts a large integer to a friendly text representation.
+ 
+@@ -280,10 +296,15 @@
+     ordinal -= 1
+     power = powers[ordinal]
+     chopped = value / power
+-    rounded_value = float(format % chopped)
+-
+-    if not largest_ordinal and rounded_value * power == powers[ordinal + 1]:
+-        # After rounding, we end up just at the next power
++    formatted = format % chopped
++    rounded_value = float(formatted)
++
++    if not largest_ordinal and _rounding_carries(formatted, power, powers[ordinal + 1]):
++        # After rounding, we end up just at the next power: carry over to the
++        # next unit ("1.0 septillion" rather than "1000.0 sextillion"). The
++        # comparison must be exact: for powers of 10 above 2**53 the float
++        # product rounded_value * power is inexact and may not equal the next
++        # power, which silently skipped the carry.
+         ordinal += 1
+         rounded_value = 1.0
+ 

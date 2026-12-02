@@ -1,0 +1,71 @@
+--- a/budgetkit/recur.py
++++ b/budgetkit/recur.py
+@@ -0,0 +1,68 @@
++"""Expand monthly subscription rows into one copy per later month."""
++import calendar
++from datetime import datetime, timezone
++
++SUFFIX = " (monthly)"
++
++
++def _is_subscription(row):
++    desc = row.get("desc")
++    return isinstance(desc, str) and desc.endswith(SUFFIX)
++
++
++def _parse_month(month):
++    """Parse "YYYY-MM" into (year, month)."""
++    y, m = month.split("-")
++    y, m = int(y), int(m)
++    if not 1 <= m <= 12:
++        raise ValueError(f"invalid month: {month!r}")
++    return y, m
++
++
++def _instant(ts):
++    """Sort key for a timestamp: the moment in time it names."""
++    dt = datetime.fromisoformat(ts)
++    if dt.tzinfo is None:
++        dt = dt.replace(tzinfo=timezone.utc)
++    return dt.astimezone(timezone.utc)
++
++
++def _next_month(y, m):
++    return (y + 1, 1) if m == 12 else (y, m + 1)
++
++
++def expand_recurring(rows, until):
++    """Return a new list with copies of each "(monthly)" row for every later month up to `until`.
++
++    `until` is an inclusive "YYYY-MM". A copy keeps the original's wall-clock time of day and
++    UTC offset and falls on the original day of the month, clamped to the month's last day.
++    Its id is the original id plus "-YYYY-MM". The result is sorted by timestamp; on ties,
++    originals come first in input order, then copies.
++    """
++    end = _parse_month(until)
++    originals = [dict(r) for r in rows]
++    copies = []
++    for r in rows:
++        if not _is_subscription(r):
++            continue
++        ts = r["ts"]
++        # Work on the timestamp as written: the date prefix carries the local calendar day,
++        # and the rest (time of day and offset) is kept verbatim in every copy.
++        dt = datetime.fromisoformat(ts)
++        date_part, rest = ts[:10], ts[10:]
++        if date_part != dt.date().isoformat():
++            raise ValueError(f"unsupported timestamp format: {ts!r}")
++        day = dt.day
++        y, m = _next_month(dt.year, dt.month)
++        while (y, m) <= end:
++            d = min(day, calendar.monthrange(y, m)[1])
++            c = dict(r)
++            c["id"] = f"{r['id']}-{y:04d}-{m:02d}"
++            c["ts"] = f"{y:04d}-{m:02d}-{d:02d}{rest}"
++            copies.append(c)
++            y, m = _next_month(y, m)
++
++    keyed = [((_instant(r["ts"]), 0, i), r) for i, r in enumerate(originals)]
++    keyed += [((_instant(c["ts"]), 1, i), c) for i, c in enumerate(copies)]
++    keyed.sort(key=lambda kv: kv[0])
++    return [r for _, r in keyed]

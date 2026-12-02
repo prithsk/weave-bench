@@ -1,0 +1,97 @@
+--- a/_boundary_check.py
++++ b/_boundary_check.py
+@@ -0,0 +1,66 @@
++import os
++import sys
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src'))
++
++import humanize
++from humanize.filesize import suffixes
++
++bad = []
++
++# Every unit boundary: value just under base**i must read as 1.0 of unit i.
++for i in range(2, 11):
++    for mode, kw, unit in [
++        ('dec', {}, suffixes['decimal'][i - 1]),
++        ('bin', {'binary': True}, suffixes['binary'][i - 1]),
++        ('gnu', {'gnu': True}, suffixes['gnu'][i - 1]),
++    ]:
++        v = (1000 if mode == 'dec' else 1024) ** i - 1
++        got = humanize.naturalsize(v, **kw)
++        exp = '1.0' + ('' if mode == 'gnu' else ' ') + unit
++        if got != exp:
++            bad.append((mode, i, got, exp))
++
++# Bytes -> first unit boundary (fractional bytes rounding up).
++cases = [
++    (999.96, {}, '1.0 kB'),
++    (999.96, {'gnu': True}, '999B'),                 # 1000 < 1024, no promotion in gnu
++    (999.6, {'format': '%.0f'}, '1 kB'),
++    (999.9995, {'format': '%.3f'}, '1.000 kB'),
++    (999.4, {}, '999 Bytes'),
++    (1023.6, {'gnu': True}, '1023B'),                # "%.1f" -> 1023.6, below base
++    (1023.96, {'gnu': True, 'format': '%.0f'}, '1K'), # "%.0f" -> 1024, promotes
++    (1023.4, {'gnu': True}, '1023B'),
++    # main case
++    (999999, {}, '1.0 MB'),
++    (999999, {'format': '%.0f'}, '1 MB'),
++    (999999, {'format': '%.2f'}, '1.00 MB'),
++    (-999999, {}, '-1.0 MB'),
++    (1000000, {}, '1.0 MB'),
++    (999999999, {}, '1.0 GB'),                       # cascade: 999.999 MB -> 1000 MB -> GB
++    (999999999999, {'format': '%.0f'}, '1 TB'),
++    (999499999999, {'format': '%.0f'}, '999 GB'),
++    (1024**2 - 1, {'gnu': True}, '1.0M'),
++    (1024**2 - 1, {'binary': True}, '1.0 MiB'),
++    (1024**3 - 1, {'gnu': True, 'format': '%.0f'}, '1G'),
++    (1000**30 - 1, {}, '1.0 QB'),
++    (1024**10 - 1, {'binary': True}, '1.0 QiB'),
++    (1024**10 - 1, {'gnu': True}, '1.0Q'),
++    # pinned behaviors that must NOT change
++    (1024, {'gnu': True}, '1.0K'),
++    (300, {}, '300 Bytes'),
++    (300, {'gnu': True}, '300B'),
++    (1.123456789, {}, '1 Bytes'),
++    (1.123456789, {'gnu': True}, '1B'),
++    (1, {}, '1 Byte'),
++    (10**34 * 3, {}, '30000.0 QB'),
++    (3000, {'gnu': True}, '2.9K'),
++    (3000000000, {'gnu': True, 'format': '%.0f'}, '3G'),
++]
++
++for v, kw, exp in cases:
++    got = humanize.naturalsize(v, **kw)
++    if got != exp:
++        bad.append(('case', v, kw, got, exp))
++
++print('failures:', bad if bad else 'none')--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -93,10 +93,25 @@
+     if abs_bytes == 1 and not gnu:
+         return _("%d Byte") % int(bytes_)
+ 
+-    if abs_bytes < base:
++    # Below the first unit, return bytes — unless rounding at this precision
++    # would push the value up to the next unit, in which case fall through
++    # so it reads as one of that unit (999.96 -> "1.0 kB").
++    if abs_bytes < base and not _rounds_up(format % bytes_, base):
+         return f"{int(bytes_)}B" if gnu else _("%d Bytes") % int(bytes_)
+ 
+     exp = int(min(log(abs_bytes, base), len(suffix)))
+     space = "" if gnu else " "
++    # If rounding at this precision pushes the value up to the next unit
++    # boundary, step up so it reads as one of that unit (999999 -> "1.0 MB").
++    while exp < len(suffix) and _rounds_up(format % (bytes_ / (base**exp)), base):
++        exp += 1
+     ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
+     return ret
++
++
++def _rounds_up(formatted: str, base: int) -> bool:
++    """True if a formatted number has been rounded up to `base` or beyond."""
++    try:
++        return abs(float(formatted)) >= base
++    except ValueError:
++        return False

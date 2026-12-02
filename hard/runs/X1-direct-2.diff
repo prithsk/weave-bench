@@ -1,0 +1,88 @@
+--- a/budgetkit/config.py
++++ b/budgetkit/config.py
+@@ -1 +1,6 @@
+-DEFAULTS = {"tax_rate": 0.0825, "page_size": 20}
++DEFAULTS = {
++    "tax_rate": 0.0825,
++    "page_size": 20,
++    # Value of one unit of each currency, in USD.
++    "rates": {"USD": 1.0, "EUR": 1.08, "JPY": 0.0067},
++}
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -2,12 +2,19 @@
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
++    """Parse rows of id,timestamp,description,amount_cents,category[,currency]. The first line is a header.
++
++    `amount_cents` stays in the row's own currency. `currency` is the upper-case code;
++    it is "USD" when the file has no currency column or the cell is empty.
++    """
+     lines = [l for l in text.strip().splitlines() if l.strip()]
+     rows = []
+     for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++        cells = line.split(",")
++        rid, ts, desc, amount, cat = cells[:5]
++        cur = cells[5].strip().upper() if len(cells) > 5 else ""
++        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount),
++                     "category": cat, "currency": cur or "USD"})
+     return rows
+ 
+ 
+--- a/budgetkit/report.py
++++ b/budgetkit/report.py
+@@ -1,5 +1,5 @@
+ from datetime import datetime, timezone
+-from .util import calc_tot
++from .util import calc_tot, to_usd_cents
+ from .budget import remaining
+ 
+ 
+@@ -21,7 +21,7 @@
+     out = {}
+     for r in rows:
+         m = _month(r["ts"])
+-        out[m] = out.get(m, 0) + r["amount_cents"]
++        out[m] = out.get(m, 0) + to_usd_cents(r)
+     return out
+ 
+ 
+--- a/budgetkit/util.py
++++ b/budgetkit/util.py
+@@ -1,6 +1,30 @@
++from decimal import Decimal, ROUND_HALF_EVEN
++
++from . import config
++
++
++def _rate_for(code):
++    """USD value of one unit of `code`, read from DEFAULTS["rates"] at call time."""
++    rates = config.DEFAULTS.get("rates") or {}
++    code = (code or "").strip().upper() or "USD"
++    if code in rates:
++        return rates[code]
++    for k, v in rates.items():
++        if str(k).strip().upper() == code:
++            return v
++    raise ValueError(f"unknown currency {code!r}: no exchange rate configured")
++
++
++def to_usd_cents(row):
++    """A row's amount in whole USD cents: round half to even on the exact amount * rate."""
++    rate = _rate_for(row.get("currency"))
++    exact = Decimal(row["amount_cents"]) * Decimal(str(rate))
++    return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
++
++
+ def calc_tot(items):
+-    """Sum the amount_cents of a list of rows."""
+-    return sum(r["amount_cents"] for r in items)
++    """Sum a list of rows in USD cents, converting each row before adding."""
++    return sum(to_usd_cents(r) for r in items)
+ 
+ 
+ def paginate(items, page, size):

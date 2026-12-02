@@ -1,0 +1,119 @@
+--- a/budgetkit/config.py
++++ b/budgetkit/config.py
+@@ -1 +1,5 @@
+-DEFAULTS = {"tax_rate": 0.0825, "page_size": 20}
++DEFAULTS = {
++    "tax_rate": 0.0825,
++    "page_size": 20,
++    "rates": {"USD": 1.0, "EUR": 1.08, "JPY": 0.0067},
++}
+--- a/budgetkit/money.py
++++ b/budgetkit/money.py
+@@ -8,3 +8,24 @@
+ def round_cents(x):
+     """Round a fractional number of cents to whole cents."""
+     return int(x + 0.5)
++
++
++def to_usd(cents, currency):
++    """Convert an amount in `currency` to USD cents, half-to-even on the exact product.
++
++    Rates are read from DEFAULTS["rates"] at call time, so updating DEFAULTS
++    takes effect immediately. An unknown currency raises ValueError naming it.
++    """
++    from decimal import Decimal, ROUND_HALF_EVEN
++    from .config import DEFAULTS
++    rates = DEFAULTS["rates"]
++    code = (currency or "USD").upper()
++    if code not in rates:
++        raise ValueError(f"unknown currency: {code}")
++    product = Decimal(cents) * Decimal(str(rates[code]))
++    return int(product.quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
++
++
++def row_usd_cents(row):
++    """A row's amount converted to USD cents."""
++    return to_usd(row["amount_cents"], row.get("currency", "USD"))
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -2,12 +2,26 @@
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
++    """Parse rows of id,timestamp,description,amount_cents,category[,currency].
++    The first line is a header. A missing or empty currency cell means USD."""
+     lines = [l for l in text.strip().splitlines() if l.strip()]
++    if not lines:
++        return []
++    header = lines[0].split(",")
++    has_currency = len(header) == 6 and header[5].strip().lower() == "currency"
+     rows = []
+     for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++        parts = line.split(",")
++        rid, ts, desc, amount, cat = parts[:5]
++        code = parts[5].strip() if has_currency and len(parts) > 5 else ""
++        rows.append({
++            "id": rid,
++            "ts": ts,
++            "desc": desc,
++            "amount_cents": int(amount),
++            "category": cat,
++            "currency": (code or "USD").upper(),
++        })
+     return rows
+ 
+ 
+--- a/budgetkit/report.py
++++ b/budgetkit/report.py
+@@ -1,9 +1,11 @@
+ from datetime import datetime, timezone
+ from .util import calc_tot
++from .money import row_usd_cents
+ from .budget import remaining
+ 
+ 
+ def totals(rows):
++    """Total spending across rows in USD cents, each row converted first."""
+     return calc_tot(rows)
+ 
+ 
+@@ -17,11 +19,11 @@
+ 
+ 
+ def monthly_totals(rows):
+-    """Total spending per month, keyed by YYYY-MM of each transaction's date."""
++    """Total USD spending per month, keyed by YYYY-MM of each transaction's date."""
+     out = {}
+     for r in rows:
+         m = _month(r["ts"])
+-        out[m] = out.get(m, 0) + r["amount_cents"]
++        out[m] = out.get(m, 0) + row_usd_cents(r)
+     return out
+ 
+ 
+@@ -29,7 +31,7 @@
+     out = {}
+     for r in rows:
+         out.setdefault(r["category"], []).append(r)
+-    return {c: calc_tot(rs) for c, rs in out.items()}
++    return {c: totals(rs) for c, rs in out.items()}
+ 
+ 
+ def overspent_categories(rows, budgets):
+--- a/budgetkit/util.py
++++ b/budgetkit/util.py
+@@ -1,6 +1,9 @@
++from .money import row_usd_cents
++
++
+ def calc_tot(items):
+-    """Sum the amount_cents of a list of rows."""
+-    return sum(r["amount_cents"] for r in items)
++    """Sum the rows' amounts as USD cents; each row is converted on its own first."""
++    return sum(row_usd_cents(r) for r in items)
+ 
+ 
+ def paginate(items, page, size):

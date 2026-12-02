@@ -1,0 +1,137 @@
+--- a/budgetkit/budget.py
++++ b/budgetkit/budget.py
+@@ -1,3 +1,4 @@
++from datetime import datetime
+ from .config import DEFAULTS
+ 
+ 
+@@ -14,3 +15,47 @@
+ def remaining(budget_cents, spent_cents):
+     """Budget left over. Negative when the category is overspent."""
+     return budget_cents - spent_cents
++
++
++def local_month(ts):
++    """YYYY-MM of the local date written in an ISO timestamp (no timezone conversion)."""
++    return datetime.fromisoformat(ts.strip()).strftime("%Y-%m")
++
++
++def previous_month(month):
++    """The month before a YYYY-MM string, e.g. "2026-01" -> "2025-12"."""
++    year, mon = (int(p) for p in month.split("-"))
++    if mon == 1:
++        return f"{year - 1:04d}-12"
++    return f"{year:04d}-{mon - 1:02d}"
++
++
++def spending_in_month(rows, month):
++    """Spending per category for transactions whose local date falls in `month`."""
++    out = {}
++    for r in rows:
++        if local_month(r["ts"]) == month:
++            out[r["category"]] = out.get(r["category"], 0) + r["amount_cents"]
++    return out
++
++
++def budget_report(rows, budgets, month):
++    """Per-category budget status for `month` (YYYY-MM), with one month of rollover.
++
++    `limit` is the monthly budget plus whatever the category left unspent in the
++    month just before (never negative). Only that one month rolls over.
++    """
++    spent_now = spending_in_month(rows, month)
++    spent_prev = spending_in_month(rows, previous_month(month))
++    report = {}
++    for cat, budget in budgets.items():
++        spent = spent_now.get(cat, 0)
++        rollover = max(0, budget - spent_prev.get(cat, 0))
++        limit = budget + rollover
++        report[cat] = {
++            "spent": spent,
++            "limit": limit,
++            "remaining": max(0, limit - spent),
++            "over": max(0, spent - limit),
++        }
++    return report
+--- a/budgetkit/cli.py
++++ b/budgetkit/cli.py
+@@ -1,16 +1,41 @@
+ import sys
+ from .parse import parse_csv
+ from .report import by_category
+-from .budget import remaining
++from .budget import remaining, budget_report, spending_in_month
+ from .money import format_cents
+ from .util import calc_tot
+ 
+ 
++def _parse_args(argv):
++    """Return (file, month) from argv; accepts `--month YYYY-MM` or `--month=YYYY-MM`."""
++    month = None
++    rest = []
++    args = list(argv)
++    i = 0
++    while i < len(args):
++        a = args[i]
++        if a == "--month":
++            if i + 1 >= len(args):
++                raise SystemExit("--month needs a value like YYYY-MM")
++            month = args[i + 1]
++            i += 2
++            continue
++        if a.startswith("--month="):
++            month = a.split("=", 1)[1]
++        else:
++            rest.append(a)
++        i += 1
++    return rest[0], month
++
++
+ def main(argv, out=sys.stdout, budgets=None):
+-    """budgetkit FILE: print spending per category, remaining budget and the total."""
+-    text = open(argv[0]).read()
+-    rows = parse_csv(text)
++    """budgetkit FILE [--month YYYY-MM]: print spending per category, remaining budget and the total."""
++    path, month = _parse_args(argv)
++    with open(path) as fh:
++        rows = parse_csv(fh.read())
+     budgets = budgets or {}
++    if month is not None:
++        return _print_month(rows, budgets, month, out)
+     for cat, spent in sorted(by_category(rows).items()):
+         line = f"{cat}: {format_cents(spent)}"
+         if cat in budgets:
+@@ -18,3 +43,19 @@
+         print(line, file=out)
+     print(f"TOTAL {format_cents(calc_tot(rows))}", file=out)
+     return 0
++
++
++def _print_month(rows, budgets, month, out):
++    """Budget status for one month, one line per budgeted category, then the month's total."""
++    report = budget_report(rows, budgets, month)
++    for cat in sorted(report):
++        r = report[cat]
++        line = f"{cat}: spent {format_cents(r['spent'])} of {format_cents(r['limit'])}, "
++        if r["over"] > 0:
++            line += f"over by {format_cents(r['over'])}"
++        else:
++            line += f"remaining {format_cents(r['remaining'])}"
++        print(line, file=out)
++    total = sum(spending_in_month(rows, month).values())
++    print(f"TOTAL spent {format_cents(total)}", file=out)
++    return 0
+--- a/budgetkit/money.py
++++ b/budgetkit/money.py
+@@ -1,8 +1,8 @@
+ def format_cents(cents):
+     """Format integer cents as dollars, for example 12345 -> "$123.45"."""
+-    dollars = cents // 100
+-    rem = cents % 100
+-    return f"${dollars}.{rem:02d}"
++    sign = "-" if cents < 0 else ""
++    dollars, rem = divmod(abs(cents), 100)
++    return f"{sign}${dollars}.{rem:02d}"
+ 
+ 
+ def round_cents(x):

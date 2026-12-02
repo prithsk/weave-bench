@@ -1,0 +1,1 @@
+﻿{"task": "R1", "pass": true, "suite_with_hidden": "\u001b[32m\u001b[32m\u001b[1m724 passed\u001b[0m, \u001b[33m112 skipped\u001b[0m\u001b[32m in 1.85s\u001b[0m\u001b[0m", "tests_changed": ["tests/test_number.py"]}

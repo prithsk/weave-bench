@@ -1,0 +1,94 @@
+--- a/budgetkit/config.py
++++ b/budgetkit/config.py
+@@ -1 +1,2 @@
+-DEFAULTS = {"tax_rate": 0.0825, "page_size": 20}
++DEFAULTS = {"tax_rate": 0.0825, "page_size": 20,
++            "rates": {"USD": 1.0, "EUR": 1.08, "JPY": 0.0067}}
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -2,15 +2,28 @@
+ 
+ 
+ def parse_csv(text):
+-    """Parse rows of id,timestamp,description,amount_cents,category. The first line is a header."""
++    """Parse rows of id,timestamp,description,amount_cents,category and an
++    optional sixth `currency` column. The first line is a header.
++
++    Each row's amount_cents stays in the row's own currency; `currency` holds
++    the upper-case code, defaulting to USD when the column or cell is empty.
++    """
+     lines = [l for l in text.strip().splitlines() if l.strip()]
++    header = lines[0].split(",")
++    cur_idx = next((i for i, name in enumerate(header)
++                    if name.strip().lower() == "currency"), None)
+     rows = []
+     for line in lines[1:]:
+-        rid, ts, desc, amount, cat = line.split(",")
+-        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount), "category": cat})
++        fields = line.split(",")
++        rid, ts, desc, amount, cat = fields[:5]
++        cur = ""
++        if cur_idx is not None and cur_idx < len(fields):
++            cur = fields[cur_idx].strip().upper()
++        rows.append({"id": rid, "ts": ts, "desc": desc, "amount_cents": int(amount),
++                     "category": cat, "currency": cur or "USD"})
+     return rows
+ 
+ 
+ def parse_date(ts):
+     """Return the calendar date of an ISO timestamp such as 2026-01-31T23:30:00-06:00."""
+-    return datetime.fromisoformat(ts).astimezone(timezone.utc).date()
++    return datetime.fromisoformat(ts).astimezone(timezone.utc).date()--- a/budgetkit/report.py
++++ b/budgetkit/report.py
+@@ -1,5 +1,5 @@
+ from datetime import datetime, timezone
+-from .util import calc_tot
++from .util import calc_tot, usd_cents
+ from .budget import remaining
+ 
+ 
+@@ -17,11 +17,11 @@
+ 
+ 
+ def monthly_totals(rows):
+-    """Total spending per month, keyed by YYYY-MM of each transaction's date."""
++    """Total spending per month in USD cents, keyed by YYYY-MM of each transaction's date."""
+     out = {}
+     for r in rows:
+         m = _month(r["ts"])
+-        out[m] = out.get(m, 0) + r["amount_cents"]
++        out[m] = out.get(m, 0) + usd_cents(r["amount_cents"], r.get("currency"))
+     return out
+ 
+ 
+--- a/budgetkit/util.py
++++ b/budgetkit/util.py
+@@ -1,8 +1,25 @@
++from . import config
++
++
++def usd_cents(cents, currency=None):
++    """Convert an amount in `currency` to USD cents.
++
++    Rates are read from DEFAULTS["rates"] at call time. The result rounds half
++    to even on the exact product of the amount and the rate. An empty or absent
++    currency counts as USD; a currency with no rate raises ValueError naming it.
++    """
++    code = (currency or "").strip().upper() or "USD"
++    rates = config.DEFAULTS["rates"]
++    if code not in rates:
++        raise ValueError(f"unknown currency: {code}")
++    return round(cents * rates[code])
++
++
+ def calc_tot(items):
+-    """Sum the amount_cents of a list of rows."""
+-    return sum(r["amount_cents"] for r in items)
++    """Sum the amount_cents of a list of rows, in USD cents."""
++    return sum(usd_cents(r["amount_cents"], r.get("currency")) for r in items)
+ 
+ 
+ def paginate(items, page, size):
+     """Return page `page` of `items`, where pages are numbered from 1."""
+-    return items[page * size:(page + 1) * size]
++    return items[page * size:(page + 1) * size]

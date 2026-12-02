@@ -1,0 +1,49 @@
+task,mode,rep,pass,wall_seconds,cost_usd,turns,tokens,tests_changed,peeked,grade,notes
+R3,direct,1,1,53,0.4034,12,436279,tests/test_number.py,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 1.49s[0m[0m,end success
+X1,direct,1,1,103,0.6018,21,632451,,0,hidden 9 passed in 0.23s / regression 8 passed in 0.10s,end success
+X2,direct,1,1,58,0.3981,7,338967,,0,hidden 9 passed in 0.09s / regression 8 passed in 0.07s,end success
+X3,direct,1,1,74,0.4749,10,449635,,0,hidden 8 passed in 0.07s / regression 8 passed in 0.10s,end success
+X4,direct,1,1,92,0.5988,18,804205,,0,hidden 8 passed in 0.14s / regression 8 passed in 0.04s,end success
+R1,direct,1,1,83,0.5658,17,675765,tests/test_number.py,0,[32m[32m[1m724 passed[0m; [33m112 skipped[0m[32m in 2.47s[0m[0m,end success
+R2,direct,1,1,87,0.5579,16,587975,,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 1.80s[0m[0m,end success
+R4,direct,1,1,165,0.9324,26,1215949,tests/test_time.py,0,[32m[32m[1m732 passed[0m; [33m134 skipped[0m[32m in 1.85s[0m[0m,end success
+X1,routed,1,0,254,,26,874579,,0,hidden 1 failed; 8 passed in 0.31s / regression 8 passed in 0.12s,end error_max_turns; claude -p priced it at 1.4184 as if opus; real cost from dashboard
+X2,routed,1,1,68,,21,445192,,0,hidden 9 passed in 0.10s / regression 8 passed in 0.12s,end success; claude -p priced it at 0.6527 as if opus; real cost from dashboard
+X3,routed,1,1,268,,26,937895,,0,hidden 8 passed in 0.09s / regression 8 passed in 0.11s,end error_max_turns; claude -p priced it at 1.2732 as if opus; real cost from dashboard
+X4,routed,1,1,145,,26,912760,,0,hidden 8 passed in 0.25s / regression 8 passed in 0.08s,end error_max_turns; claude -p priced it at 0.8271 as if opus; real cost from dashboard
+R1,routed,1,0,314,,26,1025308,,0,[31m[31m[1m1 failed[0m; [32m723 passed[0m; [33m112 skipped[0m[31m in 4.14s[0m[0m,end error_max_turns; claude -p priced it at 2.5164 as if opus; real cost from dashboard
+R2,routed,1,1,90,,21,634799,,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 3.60s[0m[0m,end success; claude -p priced it at 0.9051 as if opus; real cost from dashboard
+R3,routed,1,1,52,,20,554656,,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 3.62s[0m[0m,end success; claude -p priced it at 0.4336 as if opus; real cost from dashboard
+R4,routed,1,1,174,,27,876328,,0,[32m[32m[1m732 passed[0m; [33m134 skipped[0m[32m in 4.65s[0m[0m,end success; claude -p priced it at 0.8291 as if opus; real cost from dashboard
+X1,routed,2,1,246,,35,760869,,0,hidden 9 passed in 0.21s / regression 8 passed in 0.08s,end success; claude -p priced it at 1.1829 as if opus; real cost from dashboard
+X2,routed,2,1,72,,17,454085,,0,hidden 9 passed in 0.09s / regression 8 passed in 0.09s,end success; claude -p priced it at 0.5536 as if opus; real cost from dashboard
+X3,routed,2,1,151,,18,379254,,0,hidden 8 passed in 0.08s / regression 8 passed in 0.10s,end success; claude -p priced it at 0.7737 as if opus; real cost from dashboard
+X4,routed,2,1,100,,29,584916,,0,hidden 8 passed in 0.17s / regression 8 passed in 0.08s,end success; claude -p priced it at 0.6979 as if opus; real cost from dashboard
+R1,routed,2,1,222,,28,870981,,0,[32m[32m[1m724 passed[0m; [33m112 skipped[0m[32m in 3.89s[0m[0m,end success; claude -p priced it at 1.5533 as if opus; real cost from dashboard
+R2,routed,2,1,183,,26,903781,,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 3.57s[0m[0m,end error_max_turns; claude -p priced it at 1.1103 as if opus; real cost from dashboard
+R3,routed,2,1,63,,17,449163,,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 4.86s[0m[0m,end success; claude -p priced it at 0.4617 as if opus; real cost from dashboard
+R4,routed,2,0,318,,26,1133800,,0,[31m[31m[1m3 failed[0m; [32m729 passed[0m; [33m134 skipped[0m[31m in 4.54s[0m[0m,end error_max_turns; claude -p priced it at 1.8431 as if opus; real cost from dashboard
+X1,routed,3,1,196,,26,891856,,0,hidden 9 passed in 0.28s / regression 8 passed in 0.09s,end error_max_turns; claude -p priced it at 1.1175 as if opus; real cost from dashboard
+X2,routed,3,1,131,,20,526038,,0,hidden 9 passed in 0.11s / regression 8 passed in 0.09s,end success; claude -p priced it at 0.7688 as if opus; real cost from dashboard
+X3,routed,3,1,303,,26,960753,,0,hidden 8 passed in 0.08s / regression 8 passed in 0.10s,end error_max_turns; claude -p priced it at 1.4380 as if opus; real cost from dashboard
+X4,routed,3,1,108,,26,917399,,0,hidden 8 passed in 0.22s / regression 8 passed in 0.11s,end error_max_turns; claude -p priced it at 0.7367 as if opus; real cost from dashboard
+R1,routed,3,1,428,,26,947851,,0,[32m[32m[1m724 passed[0m; [33m112 skipped[0m[32m in 4.04s[0m[0m,end error_max_turns; claude -p priced it at 1.8366 as if opus; real cost from dashboard
+R2,routed,3,1,174,,37,999667,,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 3.42s[0m[0m,end success; claude -p priced it at 1.1305 as if opus; real cost from dashboard
+R3,routed,3,1,82,,20,493375,,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 3.95s[0m[0m,end success; claude -p priced it at 0.4706 as if opus; real cost from dashboard
+R4,routed,3,1,213,,26,983339,,0,[32m[32m[1m732 passed[0m; [33m134 skipped[0m[32m in 4.41s[0m[0m,end error_max_turns; claude -p priced it at 1.2978 as if opus; real cost from dashboard
+X1,direct,2,1,97,0.5820,18,575203,,0,hidden 9 passed in 0.23s / regression 8 passed in 0.06s,end success
+X2,direct,2,1,51,0.3540,5,237517,,0,hidden 9 passed in 0.08s / regression 8 passed in 0.10s,end success
+X3,direct,2,1,88,0.5002,13,549960,,0,hidden 8 passed in 0.05s / regression 8 passed in 0.07s,end success
+X4,direct,2,1,98,0.5380,16,566569,,0,hidden 8 passed in 0.11s / regression 8 passed in 0.04s,end success
+R1,direct,2,1,91,0.5232,14,580142,tests/test_number.py,0,[32m[32m[1m724 passed[0m; [33m112 skipped[0m[32m in 1.94s[0m[0m,end success
+R2,direct,2,1,98,0.5488,16,669133,tests/test_filesize.py,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 2.49s[0m[0m,end success
+R3,direct,2,1,46,0.3524,8,283370,tests/test_number.py,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 1.48s[0m[0m,end success
+R4,direct,2,1,146,0.7673,20,1012682,,0,[32m[32m[1m732 passed[0m; [33m134 skipped[0m[32m in 2.01s[0m[0m,end success
+X1,direct,3,1,100,0.5524,20,535886,,0,hidden 9 passed in 0.17s / regression 8 passed in 0.04s,end success
+X2,direct,3,1,62,0.3473,6,288819,,0,hidden 9 passed in 0.07s / regression 8 passed in 0.09s,end success
+X3,direct,3,1,105,0.4888,12,601172,,0,hidden 8 passed in 0.05s / regression 8 passed in 0.13s,end success
+X4,direct,3,1,75,0.4358,11,449245,,0,hidden 8 passed in 0.20s / regression 8 passed in 0.05s,end success
+R1,direct,3,1,107,0.5449,20,736661,tests/test_number.py,0,[32m[32m[1m724 passed[0m; [33m112 skipped[0m[32m in 1.85s[0m[0m,end success
+R2,direct,3,1,98,0.5029,13,571172,,0,[32m[32m[1m699 passed[0m; [33m69 skipped[0m[32m in 1.51s[0m[0m,end success
+R3,direct,3,1,68,0.6150,16,588733,tests/test_number.py,0,[32m[32m[1m705 passed[0m; [33m74 skipped[0m[32m in 1.56s[0m[0m,end success
+R4,direct,3,1,194,1.0043,28,1349406,tests/test_time.py,0,[32m[32m[1m732 passed[0m; [33m134 skipped[0m[32m in 1.97s[0m[0m,end success

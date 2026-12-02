@@ -1,0 +1,25 @@
+--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -98,5 +98,21 @@
+ 
+     exp = int(min(log(abs_bytes, base), len(suffix)))
+     space = "" if gnu else " "
+-    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
++
++    magnitude = bytes_ / (base**exp)
++    # If rounding at this magnitude would reach the next unit, promote to it
++    # (e.g. 999999 -> "1.0 MB", not "1000.0 kB"). The largest unit never
++    # promotes, so oversized values there keep their magnitude (e.g. "30000.0 QB").
++    while True:
++        rounded = format % magnitude
++        try:
++            rounds_up = abs(float(rounded)) >= base
++        except ValueError:
++            rounds_up = False
++        if not rounds_up or exp >= len(suffix):
++            break
++        exp += 1
++        magnitude = bytes_ / (base**exp)
++
++    ret: str = rounded + space + _(suffix[exp - 1])
+     return ret

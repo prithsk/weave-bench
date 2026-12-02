@@ -1,0 +1,17 @@
+--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -98,5 +98,14 @@
+ 
+     exp = int(min(log(abs_bytes, base), len(suffix)))
+     space = "" if gnu else " "
++
++    # If rounding the formatted number reaches the next unit, step up so the
++    # result reads e.g. "1.0 MB" instead of "1000.0 kB".
++    for _step in range(len(suffix) - exp):
++        scaled = abs(bytes_) / (base**exp)
++        if format % scaled != format % base:
++            break
++        exp += 1
++
+     ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
+     return ret

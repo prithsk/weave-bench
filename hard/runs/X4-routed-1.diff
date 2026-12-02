@@ -1,0 +1,155 @@
+--- a/budgetkit/budget.py
++++ b/budgetkit/budget.py
+@@ -1,4 +1,6 @@
+ from .config import DEFAULTS
++from .parse import month_of
++from .util import calc_tot
+ 
+ 
+ def apply_rate(cents, rate):
+@@ -14,3 +16,47 @@
+ def remaining(budget_cents, spent_cents):
+     """Budget left over. Negative when the category is overspent."""
+     return budget_cents - spent_cents
++
++
++def _shift_month(month, delta):
++    """The YYYY-MM month `delta` months away from `month`."""
++    year, mon = int(month[:4]), int(month[5:7])
++    total = year * 12 + (mon - 1) + delta
++    return f"{total // 12:04d}-{total % 12 + 1:02d}"
++
++
++def spent_in_month(rows, month):
++    """Total spending per category in `month`, keyed by category."""
++    out = {}
++    for r in rows:
++        if month_of(r["ts"]) == month:
++            out.setdefault(r["category"], []).append(r)
++    return {c: calc_tot(rs) for c, rs in out.items()}
++
++
++def budget_report(rows, budgets, month):
++    """Per-category spending and budget for `month`, a string such as "2026-03".
++
++    Each category in `budgets` maps to a dict with `spent` for the month, the
++    effective `limit` (the monthly budget plus one month of rollover), the
++    `remaining` amount and the `over` amount. `remaining` and `over` are never
++    negative, and rollover is never negative: a category that overspent the
++    previous month carries nothing forward, and only that preceding month
++    rolls over. Categories in `budgets` with no spending in `month` report a
++    `spent` of 0.
++    """
++    spent = spent_in_month(rows, month)
++    prev_spent = spent_in_month(rows, _shift_month(month, -1))
++    report = {}
++    for cat, monthly_limit in budgets.items():
++        cat_spent = spent.get(cat, 0)
++        rollover = max(0, monthly_limit - prev_spent.get(cat, 0))
++        limit = monthly_limit + rollover
++        left = remaining(limit, cat_spent)
++        report[cat] = {
++            "spent": cat_spent,
++            "limit": limit,
++            "remaining": max(0, left),
++            "over": max(0, -left),
++        }
++    return report
+--- a/budgetkit/cli.py
++++ b/budgetkit/cli.py
+@@ -1,16 +1,48 @@
+ import sys
+ from .parse import parse_csv
+-from .report import by_category
+-from .budget import remaining
++from .report import by_category, monthly_totals
++from .budget import remaining, budget_report
+ from .money import format_cents
+ from .util import calc_tot
+ 
+ 
++def _month_option(argv):
++    """Split `--month YYYY-MM` out of the argument list, returning (args, month)."""
++    args, month = [], None
++    rest = list(argv)
++    while rest:
++        arg = rest.pop(0)
++        if arg == "--month":
++            if not rest:
++                raise SystemExit("--month needs a YYYY-MM value")
++            month = rest.pop(0)
++        elif arg.startswith("--month="):
++            month = arg.split("=", 1)[1]
++        else:
++            args.append(arg)
++    return args, month
++
++
+ def main(argv, out=sys.stdout, budgets=None):
+-    """budgetkit FILE: print spending per category, remaining budget and the total."""
+-    text = open(argv[0]).read()
++    """budgetkit FILE: print spending per category, remaining budget and the total.
++
++    With `--month YYYY-MM`, print the budget report for that one month instead,
++    followed by that month's total spending across every category.
++    """
++    args, month = _month_option(argv)
++    text = open(args[0]).read()
+     rows = parse_csv(text)
+     budgets = budgets or {}
++    if month is not None:
++        for cat, info in sorted(budget_report(rows, budgets, month).items()):
++            line = f"{cat}: spent {format_cents(info['spent'])} of {format_cents(info['limit'])}"
++            if info["over"]:
++                line += f", over by {format_cents(info['over'])}"
++            else:
++                line += f", remaining {format_cents(info['remaining'])}"
++            print(line, file=out)
++        print(f"TOTAL spent {format_cents(monthly_totals(rows).get(month, 0))}", file=out)
++        return 0
+     for cat, spent in sorted(by_category(rows).items()):
+         line = f"{cat}: {format_cents(spent)}"
+         if cat in budgets:
+--- a/budgetkit/parse.py
++++ b/budgetkit/parse.py
+@@ -1,4 +1,4 @@
+-from datetime import datetime, timezone
++from datetime import datetime
+ 
+ 
+ def parse_csv(text):
+@@ -12,5 +12,14 @@
+ 
+ 
+ def parse_date(ts):
+-    """Return the calendar date of an ISO timestamp such as 2026-01-31T23:30:00-06:00."""
+-    return datetime.fromisoformat(ts).astimezone(timezone.utc).date()
++    """Return the calendar date written in an ISO timestamp such as 2026-01-31T23:30:00-06:00.
++
++    The date is the local date carried by the timestamp's own UTC offset, so
++    2026-01-31T23:30:00-06:00 is 2026-01-31, not 2026-02-01.
++    """
++    return datetime.fromisoformat(ts).date()
++
++
++def month_of(ts):
++    """Return the YYYY-MM month of the local date written in an ISO timestamp."""
++    return parse_date(ts).strftime("%Y-%m")
+--- a/budgetkit/report.py
++++ b/budgetkit/report.py
+@@ -1,5 +1,5 @@
+-from datetime import datetime, timezone
+ from .util import calc_tot
++from .parse import month_of
+ from .budget import remaining
+ 
+ 
+@@ -13,7 +13,7 @@
+ 
+ 
+ def _month(ts):
+-    return datetime.fromisoformat(ts).astimezone(timezone.utc).strftime("%Y-%m")
++    return month_of(ts)
+ 
+ 
+ def monthly_totals(rows):

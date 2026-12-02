@@ -1,0 +1,18 @@
+--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -282,10 +282,12 @@
+     chopped = value / power
+     rounded_value = float(format % chopped)
+ 
+-    if not largest_ordinal and rounded_value * power == powers[ordinal + 1]:
+-        # After rounding, we end up just at the next power
++    if rounded_value >= 1000 and not largest_ordinal and powers[ordinal + 1] == power * 1000:
++        # After rounding, we end up just at the next power: carry to the next unit.
++        # Compare against power * 1000 (exact ints) rather than floats, since
++        # float(10**24) and above are not exactly representable.
+         ordinal += 1
+-        rounded_value = 1.0
++        rounded_value /= 1000
+ 
+     singular, plural = human_powers[ordinal]
+     unit = _ngettext(singular, plural, math.ceil(rounded_value))

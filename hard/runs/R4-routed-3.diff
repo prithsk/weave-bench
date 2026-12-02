@@ -1,0 +1,148 @@
+--- a/_repro.py
++++ b/_repro.py
+@@ -0,0 +1,31 @@
++import datetime as dt, traceback, sys
++sys.path.insert(0, "src")
++import humanize
++
++cases = [
++    ("naturaltime(datetime 9999)", lambda: humanize.naturaltime(dt.datetime(9999, 12, 31))),
++    ("naturaltime(datetime 1)", lambda: humanize.naturaltime(dt.datetime(1, 1, 1))),
++    ("precisedelta(-800k days)", lambda: humanize.precisedelta(dt.timedelta(days=-800_000))),
++    ("precisedelta(+800k days)", lambda: humanize.precisedelta(dt.timedelta(days=800_000))),
++    ("naturaltime(-800k days)", lambda: humanize.naturaltime(dt.timedelta(days=-800_000))),
++    ("naturaltime(+800k days)", lambda: humanize.naturaltime(dt.timedelta(days=800_000))),
++    ("naturaltime(-999999999d)", lambda: humanize.naturaltime(dt.timedelta(days=-999_999_999))),
++    ("naturaltime(+999999999d)", lambda: humanize.naturaltime(dt.timedelta(days=999_999_999))),
++    ("naturaldelta(-800k d)", lambda: humanize.naturaldelta(dt.timedelta(days=-800_000))),
++    ("naturaldelta(800k d)", lambda: humanize.naturaldelta(dt.timedelta(days=800_000))),
++    ("precisedelta(-999999999d)", lambda: humanize.precisedelta(dt.timedelta(days=-999_999_999))),
++    ("precisedelta(+999999999d)", lambda: humanize.precisedelta(dt.timedelta(days=999_999_999))),
++    ("naturaltime(-1e30 sec)", lambda: humanize.naturaltime(-1e30)),
++    ("precisedelta(-1e30)", lambda: humanize.precisedelta(-1e30)),
++    ("precisedelta(1e30)", lambda: humanize.precisedelta(1e30)),
++    ("naturaltime(datetime 9999, when)", lambda: humanize.naturaltime(dt.datetime(9999,12,31), when=dt.datetime(2020,1,1))),
++    ("naturaldate(9999-12-31)", lambda: humanize.naturaldate(dt.date(9999,12,31))),
++    ("naturalday(9999-12-31)", lambda: humanize.naturalday(dt.date(9999,12,31))),
++    ("naturaltime(timedelta 10000d)", lambda: humanize.naturaltime(dt.timedelta(days=10000))),
++]
++
++for name, fn in cases:
++    try:
++        print(f"OK    {name}: {fn()!r}")
++    except Exception as e:
++        print(f"FAIL  {name}: {type(e).__name__}: {e}")--- a/_repro2.py
++++ b/_repro2.py
+@@ -0,0 +1,41 @@
++import datetime as dt, sys
++sys.path.insert(0, "src")
++import humanize
++
++# aware datetime extreme - does timestamp() conversion blow up?
++try:
++    print("aware 9999:", humanize.naturaltime(dt.datetime(9999, 12, 31, tzinfo=dt.UTC)))
++except Exception as e:
++    print("aware 9999 FAIL:", type(e).__name__, e)
++
++# datetime.min
++try:
++    print("min:", humanize.naturaltime(dt.datetime.min))
++except Exception as e:
++    print("min FAIL:", type(e).__name__, e)
++
++# float that fits timedelta but not datetime range
++try:
++    print("float 8e13:", humanize.naturaltime(8e13))
++except Exception as e:
++    print("float 8e13 FAIL:", type(e).__name__, e)
++
++# documented contract: naturaldelta too-large finite still raises
++try:
++    print("naturaldelta 1e30:", humanize.naturaldelta(1e30))
++except Exception as e:
++    print("naturaldelta 1e30 raises:", type(e).__name__, e)
++
++# naturaltime with huge float - current contract?
++try:
++    print("naturaltime 1e30:", humanize.naturaltime(1e30))
++except Exception as e:
++    print("naturaltime 1e30 raises:", type(e).__name__, e)
++try:
++    print("precisedelta 1e30:", humanize.precisedelta(1e30))
++except Exception as e:
++    print("precisedelta 1e30 raises:", type(e).__name__, e)
++
++# small values unchanged sanity
++print("small:", humanize.naturaltime(dt.timedelta(minutes=-5)))
++print("small2:", humanize.precisedelta(dt.timedelta(days=-1)))--- a/_repro3.py
++++ b/_repro3.py
+@@ -0,0 +1,17 @@
++import datetime as dt, sys, traceback
++sys.path.insert(0, "src")
++import humanize
++
++v = dt.datetime(9999, 12, 31, tzinfo=dt.UTC)
++try:
++    print(v.timestamp())
++except Exception:
++    traceback.print_exc()
++
++try:
++    humanize.naturaltime(v)
++except Exception:
++    traceback.print_exc()
++
++# check clamping idea for negative delta on _abs_timedelta path with aware small
++print(humanize.naturaltime(dt.datetime(9999, 12, 31, tzinfo=dt.timezone(dt.timedelta(hours=1)))))--- a/src/humanize/time.py
++++ b/src/humanize/time.py
+@@ -62,9 +62,32 @@
+         datetime.timedelta: Absolute timedelta.
+     """
+     if delta.days < 0:
+-        now = _now()
+-        return now - (now + delta)
++        # Equivalent to ``now - (now + delta)``, but without touching the
++        # datetime range: adding a large negative delta to ``now`` would
++        # overflow for e.g. ``timedelta(days=-800_000)``.
++        return -delta
+     return delta
++
++
++def _shift(moment: dt.datetime, delta: dt.timedelta) -> dt.datetime:
++    """Return ``moment - delta``, clamped into the datetime range.
++
++    Extreme deltas (e.g. ``timedelta(days=800_000)``) push the result outside
++    the representable datetime range, which raises ``OverflowError``.
++    Clamping to the boundary on the correct side of *moment* keeps the result
++    usable for tense comparisons (``date > now``), while the delta itself
++    keeps its full magnitude.
++    """
++    import datetime as dt
++
++    try:
++        return moment - delta
++    except OverflowError:
++        if delta > dt.timedelta(0):
++            # Result would be before the earliest representable datetime.
++            return moment.replace(dt.MINYEAR, 1, 1)
++        # Result would be after the latest representable datetime.
++        return moment.replace(dt.MAXYEAR, 12, 31)
+ 
+ 
+ def _date_and_delta(
+@@ -82,13 +105,13 @@
+         date = value
+         delta = now - value
+     elif isinstance(value, dt.timedelta):
+-        date = now - value
++        date = _shift(now, value)
+         delta = value
+     else:
+         try:
+             value = value if precise else round(value)
+             delta = dt.timedelta(seconds=value)
+-            date = now - delta
++            date = _shift(now, delta)
+         except (ValueError, TypeError):
+             return None, value
+     return date, _abs_timedelta(delta)

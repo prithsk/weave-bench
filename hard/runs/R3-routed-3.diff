@@ -1,0 +1,95 @@
+--- a/.scratch/check_fractional_cases.py
++++ b/.scratch/check_fractional_cases.py
+@@ -0,0 +1,59 @@
++"""Verify fractional() edge cases: whole numbers (positive/negative) and existing behaviors."""
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
++import humanize
++
++cases = [
++    # reported bugs
++    (2.9999999, "3"),
++    (0, "0"),
++    # whole numbers, positive and negative
++    (0.0, "0"),
++    (-0.0, "0"),
++    (3.0, "3"),
++    (-3.0, "-3"),
++    (-1, "-1"),
++    (100, "100"),
++    (-100, "-100"),
++    # near-whole rounding up
++    (-2.9999999, "-3"),
++    (-0.0000001, "0"),
++    (-0.9999999, "-1"),
++    # behaviors the existing tests cover
++    (1, "1"),
++    (2.0, "2"),
++    (4.0 / 3.0, "1 1/3"),
++    (5.0 / 6.0, "5/6"),
++    ("7", "7"),
++    ("8.9", "8 9/10"),
++    ("ten", "ten"),
++    (None, "None"),
++    (1 / 3, "1/3"),
++    (1.5, "1 1/2"),
++    (0.3, "3/10"),
++    (0.333, "333/1000"),
++    (float("nan"), "NaN"),
++    (float("inf"), "+Inf"),
++    (float("-inf"), "-Inf"),
++    ("nan", "NaN"),
++    ("-inf", "-Inf"),
++    (-1.3, "-1 3/10"),
++    (-2.5, "-2 1/2"),
++    (-0.5, "-1/2"),
++    # numeric strings convert like numbers (cf. "8.9" -> "8 9/10")
++    ("2.9999999", "3"),
++]
++
++ok = True
++for value, expected in cases:
++    got = humanize.fractional(value)
++    if got != expected:
++        ok = False
++        print(f"FAIL fractional({value!r}) = {got!r}, expected {expected!r}")
++    else:
++        print(f"OK   fractional({value!r}) = {got!r}")
++
++print("ALL PASS" if ok else "FAILURES")
++sys.exit(0 if ok else 1)--- a/src/humanize/number.py
++++ b/src/humanize/number.py
+@@ -361,13 +361,27 @@
+     frac = Fraction(number - whole_number).limit_denominator(1000)
+     numerator = frac.numerator
+     denominator = frac.denominator
+-    if whole_number and not numerator and denominator == 1:
++
++    if denominator == 1 and abs(numerator) <= 1:
++        # Either a whole number was passed in (or variants like 1.0000, 0),
++        # or the fractional part rounded up to a full unit (2.9999999, -2.9999999),
++        # so carry it into the whole part instead of printing a silly "2 1/1".
++        # abs() because for negatives the remainder carries the minus sign
++        # (int() truncates toward zero, so e.g. -2.9999999 -> whole -2,
++        # remainder -1/1).
++        whole_number += numerator
++        numerator = 0
++
++    if whole_number == 0:
++        if not numerator:
++            # zero (or a fraction that cancels out to nothing)
++            return "0"
++        return f"{numerator:.0f}/{denominator:.0f}"
++
++    if not numerator:
+         # this means that an integer was passed in
+         # (or variants of that integer like 1.0000)
+         return f"{whole_number:.0f}"
+-
+-    if not whole_number:
+-        return f"{numerator:.0f}/{denominator:.0f}"
+ 
+     # int() truncates toward zero, so for a negative number both
+     # whole_number and numerator carry the minus sign, which prints as

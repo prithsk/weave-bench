@@ -1,0 +1,69 @@
+--- a/budgetkit/recur.py
++++ b/budgetkit/recur.py
+@@ -0,0 +1,66 @@
++"""Expand monthly subscriptions into one row per month."""
++import calendar
++from datetime import datetime
++
++SUFFIX = " (monthly)"
++
++
++def _is_subscription(row):
++    return str(row.get("desc", "")).endswith(SUFFIX)
++
++
++def _parse_month(s):
++    """Parse "YYYY-MM" into (year, month)."""
++    year, month = s.strip().split("-")
++    year, month = int(year), int(month)
++    if not 1 <= month <= 12:
++        raise ValueError(f"bad month: {s!r}")
++    return year, month
++
++
++def _next_month(year, month):
++    return (year + 1, 1) if month == 12 else (year, month + 1)
++
++
++def expand_recurring(rows, until):
++    """Return a new list with each subscription row repeated monthly up to `until` (inclusive).
++
++    Month and day are taken from the row's own wall-clock date (in its UTC offset), so a
++    copy keeps the original time of day and offset. Copies land on the original day of the
++    month, clamped to the last day of shorter months. The result is sorted by timestamp;
++    for equal timestamps, original rows come first in input order, then copies.
++    """
++    end = _parse_month(until)
++    entries = []  # (instant, group, seq, row)
++    seq = 0
++    copies = []
++    for row in rows:
++        dt = datetime.fromisoformat(row["ts"])
++        entries.append((dt, 0, seq, dict(row)))
++        seq += 1
++        if not _is_subscription(row):
++            continue
++        day = dt.day
++        y, m = _next_month(dt.year, dt.month)
++        while (y, m) <= end:
++            d = min(day, calendar.monthrange(y, m)[1])
++            new = dict(row)
++            new["id"] = f"{row['id']}-{y:04d}-{m:02d}"
++            new["ts"] = f"{y:04d}-{m:02d}-{d:02d}" + row["ts"][10:]
++            copies.append((dt.replace(year=y, month=m, day=d), new))
++            y, m = _next_month(y, m)
++    for dt, new in copies:
++        entries.append((dt, 1, seq, new))
++        seq += 1
++    entries.sort(key=lambda e: (_sort_key(e[0]), e[1], e[2]))
++    return [e[3] for e in entries]
++
++
++def _sort_key(dt):
++    """Seconds since the epoch, so rows with different UTC offsets compare as instants.
++
++    Naive timestamps (no offset) are treated as UTC.
++    """
++    if dt.utcoffset() is None:
++        return (dt - datetime(1970, 1, 1)).total_seconds()
++    return dt.timestamp()

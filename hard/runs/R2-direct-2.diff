@@ -1,0 +1,56 @@
+--- a/src/humanize/filesize.py
++++ b/src/humanize/filesize.py
+@@ -96,7 +96,26 @@
+     if abs_bytes < base:
+         return f"{int(bytes_)}B" if gnu else _("%d Bytes") % int(bytes_)
+ 
+-    exp = int(min(log(abs_bytes, base), len(suffix)))
++    # Pick the largest unit whose size does not exceed the value. Compare
++    # against exact powers of the base rather than trusting log(), whose
++    # floating-point result can land just below an integer at exact boundaries.
++    max_exp = len(suffix)
++    exp = max(1, int(min(log(abs_bytes, base), max_exp)))
++    while exp > 1 and abs_bytes < base**exp:
++        exp -= 1
++    while exp < max_exp and abs_bytes >= base ** (exp + 1):
++        exp += 1
++
++    formatted = format % (bytes_ / (base**exp))
++
++    # Rounding by the format may push the scaled value up to exactly one of
++    # the next unit (e.g. 999999 -> "1000.0 kB"); show it as "1.0 MB" instead.
++    # The scaled value is below `base`, so rounding can at most reach `base`,
++    # in which case the output is identical to formatting `base` itself.
++    if exp < max_exp and formatted == format % (base if bytes_ > 0 else -base):
++        exp += 1
++        formatted = format % (bytes_ / (base**exp))
++
+     space = "" if gnu else " "
+-    ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])
++    ret: str = formatted + space + _(suffix[exp - 1])
+     return ret
+--- a/tests/test_filesize.py
++++ b/tests/test_filesize.py
+@@ -82,6 +82,22 @@
+         ([1.123456789, False, True], "1B"),
+         ([1.123456789 * 10**3, False, True], "1.1K"),
+         ([1.123456789 * 10**6, False, True], "1.1M"),
++        # Rounding up to the next unit rolls over to that unit
++        ([999999], "1.0 MB"),
++        ([999950], "1.0 MB"),
++        ([999949], "999.9 kB"),
++        ([10**9 - 1], "1.0 GB"),
++        ([10**30 - 1], "1.0 QB"),
++        ([1024**2 - 1, True], "1.0 MiB"),
++        ([1024**3 - 1, True], "1.0 GiB"),
++        ([1024**2 - 1, False, True], "1.0M"),
++        ([1024**3 - 1, False, True], "1.0G"),
++        ([999999, False, False, "%.0f"], "1 MB"),
++        ([999999, False, False, "%.3f"], "999.999 kB"),
++        ([9999999, False, False, "%.2f"], "10.00 MB"),
++        (["999999"], "1.0 MB"),
++        # No unit beyond the largest one, so no rollover there
++        ([1000**11 - 1], "1000.0 QB"),
+     ],
+ )
+ def test_naturalsize(test_args: list[int] | list[int | bool], expected: str) -> None:
