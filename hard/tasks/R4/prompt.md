@@ -1,0 +1,1 @@
+This is the `humanize` library. `humanize.naturaltime(dt.datetime(9999, 12, 31))` raises `OverflowError`, and so does `humanize.precisedelta(dt.timedelta(days=-800_000))`. Both should return a readable answer, as they do for smaller values. Fix it. Keep every behavior the existing tests cover.

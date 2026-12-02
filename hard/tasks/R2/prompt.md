@@ -1,0 +1,1 @@
+This is the `humanize` library. `humanize.naturalsize(999999)` returns `"1000.0 kB"`. When rounding pushes a value up to the size of the next unit, it should read as one of that unit, here `"1.0 MB"`. Fix `naturalsize` so this works at every unit boundary and in every mode it supports. Keep every behavior the existing tests cover.

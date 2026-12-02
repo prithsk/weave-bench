@@ -1,0 +1,1 @@
+This is the `humanize` library. `humanize.fractional(2.9999999)` returns `"2 1/1"`, and `humanize.fractional(0)` returns `"0/1"`. When the result is a whole number, `fractional` should return just that number, so these should be `"3"` and `"0"`. Fix it for positive and negative values. Keep every behavior the existing tests cover.
