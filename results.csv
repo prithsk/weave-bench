@@ -1,1 +1,26 @@
 task,mode,pass,wall_seconds,cost_usd,turns,models_used,notes
+ALL12,routed-long,12,1498,0.27,0,ling-3.0-flash+mimo-v2.6-flash,one session all 12 tasks; cost is weave catalog for all 325 requests
+E1,routed,1,49,0.25,0,ling-3.0-flash+mimo-v2.6-flash,clean; cost is dashboard diff 0.52-0.27 and may include other sessions
+E2,routed,1,22,0.01,6,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2383 as if opus; tokens 129309; real cost from dashboard
+E3,routed,1,24,,8,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2346 as if opus; tokens 128000; real cost from dashboard
+E4,routed,1,25,,6,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2170 as if opus; tokens 129697; real cost from dashboard
+M1,routed,1,18,,6,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.1336 as if opus; tokens 131411; real cost from dashboard
+M2,routed,1,20,,11,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2500 as if opus; tokens 163753; real cost from dashboard
+M3,routed,1,29,,11,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2765 as if opus; tokens 199071; real cost from dashboard
+M4,routed,1,36,,10,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2243 as if opus; tokens 227142; real cost from dashboard
+H1,routed,1,38,,17,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.4411 as if opus; tokens 229952; real cost from dashboard
+H2,routed,1,43,,14,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.3262 as if opus; tokens 354478; real cost from dashboard
+H3,routed,1,36,,18,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.2105 as if opus; tokens 303505; real cost from dashboard
+H4,routed,1,31,,12,ling-3.0-flash+mimo-v2.6-flash,auto run; claude -p priced it at 0.1772 as if opus; tokens 204634; real cost from dashboard
+E1,direct,1,35,0.3139,12,opus,auto run; cost from claude -p; turns are agent turns; tokens 270163
+E2,direct,1,24,0.2423,6,opus,auto run; cost from claude -p; turns are agent turns; tokens 171052
+E3,direct,1,32,0.2564,8,opus,auto run; cost from claude -p; turns are agent turns; tokens 215798
+E4,direct,1,32,0.2489,6,opus,auto run; cost from claude -p; turns are agent turns; tokens 171637
+M1,direct,1,31,0.2713,7,opus,auto run; cost from claude -p; turns are agent turns; tokens 214436
+M2,direct,1,34,0.2662,7,opus,auto run; cost from claude -p; turns are agent turns; tokens 174224
+M3,direct,1,21,0.2339,5,opus,auto run; cost from claude -p; turns are agent turns; tokens 127005
+M4,direct,1,30,0.2603,5,opus,auto run; cost from claude -p; turns are agent turns; tokens 172764
+H1,direct,1,38,0.3101,6,opus,auto run; cost from claude -p; turns are agent turns; tokens 226643
+H2,direct,1,50,0.2934,8,opus,auto run; cost from claude -p; turns are agent turns; tokens 265380
+H3,direct,1,35,0.2956,5,opus,auto run; cost from claude -p; turns are agent turns; tokens 222472
+H4,direct,1,35,0.4099,5,opus,auto run; cost from claude -p; turns are agent turns; tokens 176813
