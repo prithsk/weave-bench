@@ -1,4 +1,4 @@
-# weave-bench
+﻿# weave-bench
 
 A small, reproducible benchmark that compares Claude Code routed through the
 Weave Router with Claude Code talking straight to Claude Opus 5.5. It has 12 coding tasks
@@ -87,9 +87,7 @@ does not count.
 
 ## What I'd change in the Weave Router
 
-1. **Return the real model name.** Claude Code treats `weave-auto` as Opus, so `/cost` and the `claude -p` output
-   priced my routed runs at $2.73 when the real cost was about $0.09. If the router sent back the model that actually
-   answered, Claude Code could show the real cost, and so could any tool that reads its JSON.
+1. **Show the real cost.** The responses already name the model that answered, but Claude Code prices the session as Opus because the Weave setup maps `weave-auto` to Opus, so it priced my routed runs at $2.73 when the dashboard showed about $0.09. Showing the real cost in the Weave status line would fix this for every user.
 2. **Explain each routing switch.** The same kind of work moved from Ling to MiMo and DeepSeek between sessions, with
    no reason shown. A short reason for each switch in the Routing tab would help me trust it.
 3. **Move up a tier when tests keep coming back with errors.** On H1 and H3 the router took 17 and 18 steps while Opus
