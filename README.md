@@ -1,4 +1,4 @@
-﻿# weave-bench
+# weave-bench
 
 A small, reproducible benchmark that compares Claude Code routed through the
 Weave Router with Claude Code talking straight to Claude Opus 5.5. It has 12 coding tasks
@@ -8,7 +8,23 @@ no typing.
 I built it to answer one question from Weave's post: what happens when you point a coding agent at the router, and what
 would you change?
 
-## Short answer
+## Hard set with hidden tests
+
+The first set below turned out too easy to separate the two setups, so I built a harder one in [`hard/`](hard/).
+It has 8 tasks with 3 runs per mode, a cap of 25 agent steps and hidden tests that the agent never sees.
+
+| | Weave Router | Opus 5.5 direct |
+|---|---|---|
+| Runs passed | **21 of 24** | **24 of 24** |
+| Cost per passing run | **$0.029** | $0.55 |
+| Mean wall time per run | 182 s | **93 s** |
+| Runs that hit the step cap | 11 | **0** |
+
+All 3 Weave misses came from runs that hit the step cap. The full write-up is in [hard/RESULTS.md](hard/RESULTS.md).
+Each run's transcript, diff and grade is in [hard/runs/](hard/runs/), and the raw table is
+[hard/hard_results.csv](hard/hard_results.csv).
+
+## First set: short answer
 
 | | Weave Router | Opus 5.5 direct |
 |---|---|---|
@@ -143,7 +159,7 @@ its real cost.
 
 - Each task ran once in each mode, so these numbers have no error bars.
 - I wrote the tasks myself, and the library is small, so the results may not carry over to large codebases.
-- Every task passed in both modes, so this set can't show a quality gap. A harder set is the obvious next step.
+- Every task in the first set passed in both modes, so it can't show a quality gap. The [hard set](hard/RESULTS.md) is there to fix that.
 - The runner kept each run's final message but not its code diff, so I checked fixes through `check.py` and the
   final messages, not through a saved diff of every run.
 - Routed cost per task is a batch total split across tasks, since the dashboard rounds to whole cents.
